@@ -375,7 +375,7 @@ $locale = MyAgilePrivacy::get_locale();
 					</div> <!-- ./ styled_radio -->
 
 					<div class="form-text">
-					<?php echo wp_kses_post( __( 'Warning: this will reset all the user consent given. Use this only if you change your cookie list and you would like to ask consent again.', 'MAP_txt' ) ); ?>
+					<?php echo wp_kses_post( __( 'Warning: this resets the consent choices visitors have made. Use it only after changing your cookie list and if you want to ask for consent again.', 'MAP_txt' ) ); $map_reset_helper = new MyAgilePrivacyRegulationHelper(); if( $map_reset_helper->usKeepRefusal() || $map_reset_helper->usNoProactive() ) { echo '<br>'; echo wp_kses_post( __( 'This reset does not delete a refusal cookie retained under the U.S. state privacy laws you selected. A retained refusal can be enforced while the browser or device remains recognizable through that cookie; deleting site data or cookie expiry may prevent recognition. When geolocation is disabled or not operational, the refusal is retained for every visitor who refuses, wherever they connect from. If Colorado is not among the laws you selected, the plugin may ask the visitor to review the choice again after at least 12 months, as a precautionary product rule. If Colorado is selected, it never asks again on its own.', 'MAP_txt' ) ); } ?>
 					</div>
 
 				</div> <!-- /.col-sm-6 -->

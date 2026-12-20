@@ -6,8 +6,6 @@ if( !defined( 'MAP_PLUGIN_NAME' ) )
 
 /**
  * Handles installation, activation, and introspection of the MAP Advanced plugin.
- * Used by MAP_Advanced_Trigger (install/update/repair) and MAP_Update_Checker.
- * No hooks registered here - this class is a pure service object.
  */
 final class MAP_Package_Installer {
 
@@ -53,11 +51,7 @@ final class MAP_Package_Installer {
     }
 
     /**
-     * Downloads and installs the advanced plugin package from $download_url.
-     * Overwrites an existing (mis-versioned) install: Plugin_Upgrader::install()
-     * ignores clear_destination and derives it from overwrite_package, so it is
-     * the latter that clears the destination directory.
-     * On success, calls activate_if_installed().
+     * Downloads and installs the advanced plugin package from $download_url, over an existing copy.
      *
      * @param  string $download_url      Validated HTTPS URL.
      * @param  string $expected_version  Version the package must carry, or '' to skip the check.
@@ -115,7 +109,7 @@ final class MAP_Package_Installer {
 
         $this->activate_if_installed();
 
-        // a package whose header does not say the expected version would be installed again on every page
+        // the package header must carry the expected version
         if ( '' !== $expected_version && $this->get_installed_advanced_version() !== $expected_version ) {
             return array(
                 'success' => false,
@@ -178,8 +172,7 @@ final class MAP_Package_Installer {
     }
 
     /**
-     * Returns the Version header of the installed advanced plugin file,
-     * or empty string when the file is absent.
+     * Returns the Version header of the installed advanced plugin file, or ''.
      */
     public function get_installed_advanced_version() {
         if ( ! $this->is_advanced_installed() ) { return ''; }

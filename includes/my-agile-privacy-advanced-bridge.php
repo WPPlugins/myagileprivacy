@@ -4,12 +4,11 @@ if( !defined( 'MAP_PLUGIN_NAME' ) )
     exit('Not allowed.');
 }
 
-// Comma-separated allow-list of hosts. Override in wp-config to add hosts.
 if ( ! defined( 'MAP_ADVANCED_CDN_HOSTS' ) ) {
     define( 'MAP_ADVANCED_CDN_HOSTS', 'dist.myagileprivacy.com' );
 }
 
-// ── Configuration & authorization helpers ────────────────────────────────────
+// ── Helpers ──────────────────────────────────────────────────────────────────
 
 /**
  * Configuration flag check.
@@ -42,8 +41,7 @@ function map_is_advanced_active() {
 }
 
 /**
- * Whether $host is in the trusted package-host allowlist ( MAP_ADVANCED_CDN_HOSTS ).
- * Case-insensitive exact match of $host against the host allow-list.
+ * Whether $host is an accepted package host.
  */
 function map_advanced_host_allowed( $host ) {
     if ( ! is_string( $host ) || $host === '' ) { return false; }
@@ -75,7 +73,6 @@ function map_advanced_download_url_ttl( $url ) {
     $payload = json_decode( (string) base64_decode( strtr( $m[1], '-_', '+/' ) ), true );
     if ( ! is_array( $payload ) || ! isset( $payload['exp'] ) || ! MyAgilePrivacy::isNumericPhp8( $payload['exp'] ) ) { return null; }
     $ttl = (float) rtrim( (string) $payload['exp'], " \t\n\r\v\f" ) - time();
-    // the server signs for ten minutes: a longer life means a local clock running behind
     return ( $ttl > 660 ) ? null : MyAgilePrivacy::intvalPhp8( $ttl );
 }
 
@@ -153,7 +150,7 @@ function map_abtest_enabled() {
     return map_is_advanced_active() && map_abtest_authorized() && map_stats_authorized();
 }
 
-// ── Bridge functions (base → advanced) ───────────────────────────────────────
+// ── Module functions ─────────────────────────────────────────────────────────
 
 /**
  * Resolves the visitor region.
@@ -161,7 +158,7 @@ function map_abtest_enabled() {
  * @return array
  */
 function map_call_advanced_resolve_geo() {
-    $fail_closed = array( 'country' => 'unknown', 'native' => 'block' );
+    $fail_closed = array( 'country' => 'unknown', 'native' => 'block', 'region' => '' );
     if ( ! map_is_advanced_active() )                                          { return $fail_closed; }
     if ( ! function_exists( 'map_advanced_instance' ) )                        { return $fail_closed; }
     $advanced = map_advanced_instance();
@@ -169,6 +166,28 @@ function map_call_advanced_resolve_geo() {
     $result = $advanced->resolve_geo();
     if ( ! is_array( $result ) || ! isset( $result['country'] ) || ! isset( $result['native'] ) ) { return $fail_closed; }
     return $result;
+}
+
+/**
+ * Whether the visitor region resolution also reports the US state.
+ *
+ * @return bool
+ */
+function map_call_advanced_geo_region_supported() {
+    if ( ! map_is_advanced_active() )                                          { return false; }
+    if ( ! function_exists( 'map_advanced_instance' ) )                        { return false; }
+    $advanced = map_advanced_instance();
+    if ( ! is_object( $advanced ) || ! method_exists( $advanced, 'geo_region_supported' ) ) { return false; }
+
+    try {
+        $result = $advanced->geo_region_supported();
+    } catch ( Exception $e ) {
+        return false;
+    } catch ( Error $e ) {
+        return false;
+    }
+
+    return ( true === $result );
 }
 
 /**
@@ -232,8 +251,7 @@ function map_call_advanced_get_stats_config() {
 }
 
 /**
- * Renders the consent-stats admin page. Returns true when the advanced page was
- * echoed, false when the caller should show its own fallback.
+ * Renders the consent-stats admin page; false when the caller shows its own page.
  *
  * @return bool
  */
@@ -299,7 +317,7 @@ function map_call_advanced_get_banner_variant( $cookie_value, $preview, $warm ) 
         $ids[] = $id;
     }
 
-    // A malformed map is dropped, not fatal: the worst case is today's behavior.
+    // a malformed map is dropped
     $looks = array();
 
     if ( isset( $public['variant_looks'] ) && is_array( $public['variant_looks'] ) ) {
@@ -335,8 +353,7 @@ function map_call_advanced_get_banner_variant( $cookie_value, $preview, $warm ) 
 }
 
 /**
- * Renders the A/B test admin page. Returns true when the advanced page was
- * echoed, false when the caller should show its own fallback.
+ * Renders the A/B test admin page; false when the caller shows its own page.
  *
  * @return bool
  */
@@ -375,7 +392,7 @@ function map_call_advanced_get_ab_state() {
 }
 
 /**
- * Reconciles the stored split state with the current entitlement.
+ * Keeps the stored split state in sync.
  *
  * @return bool
  */
@@ -448,7 +465,7 @@ function map_call_advanced_stats_migrating() {
 }
 
 /**
- * Declares what this installation believes it is allowed to do.
+ * Usage facts for the periodic summary.
  *
  * @return array
  */
@@ -592,5 +609,245 @@ function map_call_advanced_mark_ab_applied() {
     } catch ( Error $e ) {
         return;
     }
+}
+
+/**
+ * Whether the opt-out tools can run on this site.
+ *
+ * @return bool
+ */
+function map_call_advanced_optout_available() {
+    if ( ! map_is_advanced_active() )                                          { return false; }
+    if ( ! function_exists( 'map_advanced_instance' ) )                        { return false; }
+    $advanced = map_advanced_instance();
+    if ( ! is_object( $advanced ) || ! method_exists( $advanced, 'optout_available' ) ) { return false; }
+
+    try {
+        $result = $advanced->optout_available();
+    } catch ( Exception $e ) {
+        return false;
+    } catch ( Error $e ) {
+        return false;
+    }
+
+    return ( true === $result );
+}
+
+/**
+ * Whether the opt-out tools of this site handle the request to opt out of profiling.
+ *
+ * @return bool
+ */
+function map_call_advanced_optout_profiling_available() {
+    if ( ! map_is_advanced_active() )                                          { return false; }
+    if ( ! function_exists( 'map_advanced_instance' ) )                        { return false; }
+    $advanced = map_advanced_instance();
+    if ( ! is_object( $advanced ) || ! method_exists( $advanced, 'optout_profiling_available' ) ) { return false; }
+
+    try {
+        $result = $advanced->optout_profiling_available();
+    } catch ( Exception $e ) {
+        return false;
+    } catch ( Error $e ) {
+        return false;
+    }
+
+    return ( true === $result );
+}
+
+/**
+ * Whether the opt-out archive of this site records banner rejections and signals kept as opt-outs.
+ *
+ * @return bool
+ */
+function map_call_advanced_refusal_archive_available() {
+    if ( ! map_is_advanced_active() )                                          { return false; }
+    if ( ! function_exists( 'map_advanced_instance' ) )                        { return false; }
+    $advanced = map_advanced_instance();
+    if ( ! is_object( $advanced ) || ! method_exists( $advanced, 'refusal_archive_available' ) ) { return false; }
+
+    try {
+        $result = $advanced->refusal_archive_available();
+    } catch ( Exception $e ) {
+        return false;
+    } catch ( Error $e ) {
+        return false;
+    }
+
+    return ( true === $result );
+}
+
+/**
+ * Renders the opt-out archive admin page: true, false, or null on failure.
+ *
+ * @return bool|null
+ */
+function map_call_advanced_render_optout_archive() {
+    if ( ! defined( 'MAP_ADVANCED_LOADED' ) || ! MAP_ADVANCED_LOADED ) { return false; }
+    if ( ! function_exists( 'map_advanced_instance' ) )                { return false; }
+    $advanced = map_advanced_instance();
+    if ( ! is_object( $advanced ) || ! method_exists( $advanced, 'render_optout_archive' ) ) { return false; }
+
+    $level = ob_get_level();
+
+    ob_start();
+
+    try {
+        $advanced->render_optout_archive();
+    } catch ( Exception $e ) {
+        map_bridge_ob_drop( $level );
+        return null;
+    } catch ( Error $e ) {
+        map_bridge_ob_drop( $level );
+        return null;
+    }
+
+    $html = ( ob_get_level() > $level ) ? ob_get_clean() : '';
+
+    map_bridge_ob_drop( $level );
+
+    if ( ! is_string( $html ) || '' === trim( $html ) ) { return false; }
+
+    echo $html; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- markup escaped by the advanced page
+
+    return true;
+}
+
+/**
+ * Discards the output buffers opened above a level.
+ *
+ * @param int $level
+ * @return void
+ */
+function map_bridge_ob_drop( $level ) {
+    while ( ob_get_level() > $level ) {
+        if ( false === @ob_end_clean() ) { break; }
+    }
+}
+
+/**
+ * Whether the opt-out archive holds rows still to be kept, once per request.
+ *
+ * @return bool
+ */
+function map_call_advanced_optout_archive_has_rows() {
+    static $memo = null;
+
+    if ( null !== $memo )                                              { return $memo; }
+
+    $memo = false;
+
+    if ( ! defined( 'MAP_ADVANCED_LOADED' ) || ! MAP_ADVANCED_LOADED ) { return $memo; }
+    if ( ! function_exists( 'map_advanced_instance' ) )                { return $memo; }
+    $advanced = map_advanced_instance();
+    if ( ! is_object( $advanced ) || ! method_exists( $advanced, 'optout_archive_has_rows' ) ) { return $memo; }
+
+    try {
+        $memo = ( true === $advanced->optout_archive_has_rows() );
+    } catch ( Exception $e ) {
+        $memo = false;
+    } catch ( Error $e ) {
+        $memo = false;
+    }
+
+    return $memo;
+}
+
+/**
+ * Applies the retention policy to the opt-out archive.
+ *
+ * @return void
+ */
+function map_call_advanced_prune_optout_archive() {
+    if ( ! defined( 'MAP_ADVANCED_LOADED' ) || ! MAP_ADVANCED_LOADED ) { return; }
+    if ( ! function_exists( 'map_advanced_instance' ) )                { return; }
+    $advanced = map_advanced_instance();
+    if ( ! is_object( $advanced ) || ! method_exists( $advanced, 'prune_optout_archive' ) ) { return; }
+
+    try {
+        $advanced->prune_optout_archive();
+    } catch ( Exception $e ) {
+        return;
+    } catch ( Error $e ) {
+        return;
+    }
+}
+
+/**
+ * Returns the opt-out buttons of the Personal Data Policy, or '' when unavailable.
+ *
+ * @param array $args { status, limit, profiling, sections, lang, policy_url }
+ * @return string
+ */
+function map_call_advanced_render_ccpa_policy_buttons( $args ) {
+    if ( ! map_is_advanced_active() )                                          { return ''; }
+    if ( ! is_array( $args ) )                                                 { return ''; }
+    if ( ! function_exists( 'map_advanced_instance' ) )                        { return ''; }
+    $advanced = map_advanced_instance();
+    if ( ! is_object( $advanced ) || ! method_exists( $advanced, 'render_ccpa_policy_buttons' ) ) { return ''; }
+
+    try {
+        $result = $advanced->render_ccpa_policy_buttons( $args );
+    } catch ( Exception $e ) {
+        return '';
+    } catch ( Error $e ) {
+        return '';
+    }
+
+    return is_string( $result ) ? $result : '';
+}
+
+/**
+ * Compact figures of the opt-out archive for the periodic summary, as a JSON string.
+ *
+ * @return string
+ */
+function map_call_advanced_get_optout_archive_extract() {
+    if ( ! defined( 'MAP_ADVANCED_LOADED' ) || ! MAP_ADVANCED_LOADED ) { return ''; }
+    if ( ! function_exists( 'map_advanced_instance' ) )                { return ''; }
+    $advanced = map_advanced_instance();
+    if ( ! is_object( $advanced ) || ! method_exists( $advanced, 'get_optout_archive_extract' ) ) { return ''; }
+
+    try {
+        $result = $advanced->get_optout_archive_extract();
+    } catch ( Exception $e ) {
+        return '';
+    } catch ( Error $e ) {
+        return '';
+    }
+
+    if ( ! is_array( $result ) || ! isset( $result['v'] ) || $result['v'] !== 1 ) { return ''; }
+    if ( ! isset( $result['day'] ) || ! is_string( $result['day'] ) || ! preg_match( '/^(\d{4})-(\d{2})-(\d{2})$/D', $result['day'], $day ) ) { return ''; }
+    if ( ! checkdate( (int) $day[2], (int) $day[3], (int) $day[1] ) ) { return ''; }
+    if ( ! isset( $result['cap'] ) || ! is_int( $result['cap'] ) || $result['cap'] < 0 || $result['cap'] > 30 ) { return ''; }
+
+    $json = wp_json_encode( array( 'v' => 1, 'day' => $result['day'], 'cap' => $result['cap'] ) );
+
+    return is_string( $json ) ? $json : '';
+}
+
+/**
+ * Banner image identifiers used by the stored variants.
+ *
+ * @return array
+ */
+function map_call_advanced_get_banner_image_ids() {
+    if ( ! map_abtest_enabled() )                                              { return array(); }
+    if ( ! function_exists( 'map_advanced_instance' ) )                        { return array(); }
+    $advanced = map_advanced_instance();
+    if ( ! is_object( $advanced ) || ! method_exists( $advanced, 'get_banner_image_ids' ) ) { return array(); }
+
+    $result = $advanced->get_banner_image_ids();
+
+    if ( ! is_array( $result ) )                                               { return array(); }
+
+    $ids = array();
+
+    foreach ( $result as $id ) {
+        if ( ! is_int( $id ) || $id <= 0 ) { return array(); }
+        $ids[] = $id;
+    }
+
+    return $ids;
 }
 

@@ -48,12 +48,12 @@ final class MyAgilePrivacy {
 	private static $banner_variant_slot = 0;
 	private static $banner_public       = array( 'active' => false, 'ids' => array(), 'cookie_days' => 30, 'preview' => false, 'variant_looks' => array() );
 
+	// per request keys of the custom entries, by site and order source
+	private static $custom_keys_cache   = array();
+	private static $custom_keys_frozen  = array();
+
 	/**
 	 * Core functionality of the plugin.
-	 *
-	 * It sets plugin name, plugin version.
-	 * It loads dependencies, set the locale, and hoocks for admin and frontend area
-	 *
 	 */
 	public function __construct()
 	{
@@ -70,7 +70,7 @@ final class MyAgilePrivacy {
 	}
 
 	/**
-	 * Boots the optional integration layer, gating each concern to the correct request context. No-op when the integration constant is absent or false.
+	 * Boots the optional integration layer.
 	 */
 	private function boot_advanced()
 	{
@@ -102,11 +102,11 @@ final class MyAgilePrivacy {
 
 		if( false === self::get_option( MAP_PLUGIN_SETTINGS_FIELD, false ) )
 		{
-			add_option( MAP_PLUGIN_SETTINGS_FIELD, array( 'video_privacy_mode' => 'block' ) );
+			add_option( MAP_PLUGIN_SETTINGS_FIELD, MAP_Consent_State::new_install_settings( self::initial_settings(), false === self::get_option( MAP_PLUGIN_INSTALLED_VERSION, false ) ) );
 			wp_cache_delete( MAP_PLUGIN_SETTINGS_FIELD, 'options' );
 
 			// a new installation, not an update
-			self::update_option( MAP_PLUGIN_INSTALLED_VERSION, self::get_effective_installed_version() );
+			self::update_option( MAP_PLUGIN_INSTALLED_VERSION, self::get_effective_installed_version() ); self::us_refusal_adopt_mark();
 		}
 
 		self::map_maybe_register_capabilities();
@@ -297,7 +297,7 @@ final class MyAgilePrivacy {
 	}
 
 	/**
-	 * Determine if expired notice should be shown
+	 * Determine if the notice should be shown
 	 */
 	public static function should_show_expired_notice()
 	{
@@ -605,6 +605,8 @@ final class MyAgilePrivacy {
 				$rconfig['disable_cronjob'] == 1 ) )
 		{
 			add_action( 'my_agile_privacy_do_cron_sync_twice_day_hook', array( $plugin_admin, 'do_cron_sync' ) );
+			add_action( 'map_refresh_policy_texts', array( $plugin_admin, 'refresh_policy_texts' ) );
+			add_action( 'map_refresh_policy_texts_again', array( $plugin_admin, 'refresh_policy_texts_again' ) );
 		}
 
 		//plugins_loaded: post-update check (unconditional - fires on any request type)
@@ -626,10 +628,27 @@ final class MyAgilePrivacy {
 		add_filter( 'wp_insert_post_data', array( $plugin_admin, 'map_lock_policy_status' ), 10, 2 );
 		add_action( 'plugins_loaded', array( $plugin_admin, 'map_watch_pixel_state' ) );
 
+		// services change state from the frontend and the cron too
+		add_action( 'transition_post_status', array( 'MyAgilePrivacy', 'note_service_status' ), 10, 3 );
+		add_action( 'before_delete_post', array( 'MyAgilePrivacy', 'note_service_deleted' ), 10, 2 );
+
+		// keys of the custom entries, on every write path
+		add_filter( 'wp_insert_post_data', array( 'MyAgilePrivacy', 'custom_keys_before_write' ), 10, 2 );
+		add_action( 'before_delete_post', array( 'MyAgilePrivacy', 'custom_keys_before_delete' ), 10, 1 );
+		add_action( 'transition_post_status', array( 'MyAgilePrivacy', 'custom_keys_on_transition' ), 10, 3 );
+		add_action( 'wp_insert_post', array( 'MyAgilePrivacy', 'assign_custom_key' ), 10, 3 );
+		add_action( MAP_CUSTOM_KEYS_FREEZE_HOOK, array( 'MyAgilePrivacy', 'run_custom_keys_freeze' ) );
+		add_action( 'my_agile_privacy_do_cron_sync_twice_day_hook', array( 'MyAgilePrivacy', 'run_custom_keys_freeze' ) );
+		add_action( 'init', array( 'MyAgilePrivacy', 'schedule_custom_keys_freeze' ) );
+		MAP_Banner_Image::register_hooks();
+
 		if( !is_admin() )
 		{
 			return;
 		}
+
+		//textdomain in the user's language
+		add_action( 'init', array( $plugin_admin, 'reload_textdomain_for_user' ), 1 );
 
 		//repeated on admin_footer
 		add_action( 'admin_footer', array( $plugin_admin, 'triggered_do_cron_sync' ) );
@@ -647,11 +666,14 @@ final class MyAgilePrivacy {
 		add_filter( 'pre_get_posts', array( $plugin_admin, 'map_order_post_type' ) );
 
 		//admin init && metabox
+		add_action( 'admin_init', array( 'MyAgilePrivacy', 'run_custom_keys_freeze' ), 1 );
+		add_action( 'admin_init', array( 'MyAgilePrivacy', 'repair_custom_keys' ), 2 );
 		add_action( 'admin_init', array( $plugin_admin, 'admin_init_and_add_meta_box' ) );
 		add_action( 'admin_init', array( 'MyAgilePrivacy', 'map_maybe_register_capabilities' ) );
 		add_action( 'admin_init', array( 'MyAgilePrivacy', 'map_protect_log_dir' ) );
 		add_action( 'admin_init', array( 'MyAgilePrivacy', 'seed_scan_runtime' ) );
 		add_action( 'admin_init', array( 'MyAgilePrivacy', 'seed_rconfig' ) );
+		add_action( 'admin_init', array( 'MyAgilePrivacy', 'settle_geo_defaults_for_user' ) );
 		add_action( 'save_post_'.MAP_POST_TYPE_COOKIES, array( $plugin_admin, 'save_custom_metabox_cookies' ) );
 		add_action( 'save_post_'.MAP_POST_TYPE_POLICY, array( $plugin_admin, 'save_custom_metabox_policies' ) );
 
@@ -736,24 +758,21 @@ final class MyAgilePrivacy {
 			{
 				wp_clear_scheduled_hook( 'my_agile_privacy_do_cron_sync_once_day_hook' );
 			}
+
+			if( wp_next_scheduled( 'map_refresh_policy_texts' ) )
+			{
+				wp_clear_scheduled_hook( 'map_refresh_policy_texts' );
+			}
+
+			if( wp_next_scheduled( 'map_refresh_policy_texts_again' ) )
+			{
+				wp_clear_scheduled_hook( 'map_refresh_policy_texts_again' );
+			}
 		}
 
-		if( !( isset( $rconfig ) &&
-				isset( $rconfig['disable_install_counter'] ) &&
-				$rconfig['disable_install_counter'] == 1 ) )
+		if( wp_next_scheduled( 'my_agile_privacy_do_cron_sync_install_counter' ) )
 		{
-			//schedule an action if it's not already scheduled
-			if( !wp_next_scheduled( 'my_agile_privacy_do_cron_sync_install_counter' ) )
-			{
-				wp_schedule_event( time(), 'daily', 'my_agile_privacy_do_cron_sync_install_counter' );
-			}
-
-			if( !self::get_option( MAP_PLUGIN_STATS, null ) )
-			{
-				wp_schedule_single_event( time() + 5, 'my_agile_privacy_do_cron_sync_install_counter' );
-			}
-
-			add_action( 'my_agile_privacy_do_cron_sync_install_counter', array( $plugin_admin, 'do_cron_sync_install_counter' ) );
+			wp_clear_scheduled_hook( 'my_agile_privacy_do_cron_sync_install_counter' );
 		}
 
 		add_action( 'admin_footer', array( $plugin_admin, 'admin_auto_enable_cookie' ) );
@@ -767,6 +786,7 @@ final class MyAgilePrivacy {
 		{
 			//polylang
 			add_filter( 'pll_get_post_types', array( $plugin_admin, 'add_cpt_to_pll' ), 10, 2 );
+			add_filter( 'pll_copy_post_metas', array( $plugin_admin, 'map_pll_skip_consent_key' ), 10, 1 );
 		}
 
 		// remove wpautop from tinymce setup
@@ -796,14 +816,14 @@ final class MyAgilePrivacy {
 	}
 
 
-	/**
-	 * Function for checking if multilang is enabled
-	 */
-	public static function check_if_multilang_enabled()
+	//f for the codes of the WPML languages hidden from visitors
+	public static function wpml_hidden_languages()
 	{
-		$currentAndSupportedLanguages = self::getCurrentAndSupportedLanguages();
+		$sitepress = isset( $GLOBALS['sitepress'] ) ? $GLOBALS['sitepress'] : null;
 
-		return $currentAndSupportedLanguages['with_multilang'];
+		$hidden = ( is_object( $sitepress ) && method_exists( $sitepress, 'get_setting' ) ) ? $sitepress->get_setting( 'hidden_languages' ) : null;
+
+		return is_array( $hidden ) ? array_values( array_filter( $hidden, 'is_string' ) ) : array();
 	}
 
 	/**
@@ -940,6 +960,7 @@ final class MyAgilePrivacy {
 	            case 'with_css_effects':
 	            case 'show_buttons_icons':
 	            case 'title_is_on':
+	            case 'us_no_state_law':
 	            case 'forced_legacy_mode':
 	            case 'dev_mode':
 	            case 'missing_cookie_shield':
@@ -1062,6 +1083,58 @@ final class MyAgilePrivacy {
 	                $logic = 'video_privacy_mode';
 	                break;
 
+	            // answers: unanswered, yes, no
+	            case 'ccpa_sells':
+	            case 'ccpa_shares':
+	            case 'ccpa_sensitive_beyond':
+	            case 'ccpa_minors16':
+	            case 'ccpa_inferences_sold':
+	            case 'us_targeted_ads':
+	            case 'us_profiling':
+	            case 'ctdpa_llm_collects':
+	            case 'ctdpa_llm_uses':
+	            case 'ctdpa_llm_sells':
+	            case 'tdpsa_sells_sensitive':
+	            case 'tdpsa_sells_biometric':
+	            case 'njmd_sale_excluded':
+	            case 'us_sensitive':
+	            case 'us_ads_gate':
+	            case 'ctdpa_llm_gate':
+	            case 'us_minors_content':
+	            case 'ccpa_online_only':
+	                $logic = 'yes_no';
+	                break;
+
+	            case 'ccpa_request_url':
+	            case 'ccpa_admt_form_url':
+	                $logic = 'request_url';
+	                break;
+
+	            case 'ccpa_toll_free':
+	                $logic = 'toll_free';
+	                break;
+
+	            case 'ccpa_optout_confirmed_set':
+	                $logic = 'link_set';
+	                break;
+
+	            case 'pe_confirm_signature':
+	                $logic = 'pe_signature';
+	                break;
+
+	            case 'banner_image_id':
+	            case 'pe_confirm_time':
+	                $logic = 'absint';
+	                break;
+
+	            case 'site_type':
+	                $logic = 'site_type';
+	                break; case 'site_industry': $logic = 'site_industry'; break;
+
+	            case 'us_minors_source':
+	                $logic = 'minors_source';
+	                break;
+
 	            // default
 	            default:
 	                $logic = 'text';
@@ -1139,6 +1212,38 @@ final class MyAgilePrivacy {
 
 	        case 'video_privacy_mode':
 	            $ret = ( $value === 'block' ) ? 'block' : 'anonymous';
+	            break;
+
+	        case 'yes_no':
+	            $ret = ( $value === 'yes' || $value === 'no' ) ? $value : '';
+	            break;
+
+	        case 'request_url':
+	            $ret = class_exists( 'MyAgilePrivacyRegulationHelper' ) ? MyAgilePrivacyRegulationHelper::sanitiseRequestUrl( $value ) : '';
+	            break;
+
+	        case 'toll_free':
+	            $ret = class_exists( 'MyAgilePrivacyRegulationHelper' ) ? MyAgilePrivacyRegulationHelper::sanitiseTollFree( $value ) : '';
+	            break;
+
+	        case 'link_set':
+	            $ret = ( is_string( $value ) && '' !== $value && preg_match( '/^(dns,)?(other,)?(choices,)?(limit,)?$/', $value . ',' ) ) ? $value : '';
+	            break;
+
+	        case 'pe_signature':
+	            $ret = ( is_string( $value ) && preg_match( '/^[0-9a-f]{8}(\|[01]){5}$/', $value ) ) ? $value : '';
+	            break;
+
+	        case 'site_type':
+	            $ret = ( is_string( $value ) && class_exists( 'MyAgilePrivacyRegulationHelper' ) && in_array( $value, MyAgilePrivacyRegulationHelper::MAP_SITE_TYPES, true ) ) ? $value : '';
+	            break; case 'site_industry': $ret = ( is_string( $value ) && class_exists( 'MyAgilePrivacyRegulationHelper' ) && in_array( $value, MyAgilePrivacyRegulationHelper::MAP_SITE_INDUSTRIES, true ) ) ? $value : ''; break;
+
+	        case 'minors_source':
+	            $ret = ( is_string( $value ) && in_array( $value, array( 'by_parent', 'directed', 'none' ), true ) ) ? $value : '';
+	            break;
+
+	        case 'absint':
+	            $ret = is_scalar( $value ) ? abs( self::intvalPhp8( $value ) ) : 0;
 	            break;
 
 	        case 'text':
@@ -1261,6 +1366,30 @@ final class MyAgilePrivacy {
 	        foreach( $uri_checks as $check )
 	        {
 	            if( strpos($request_uri, $check) !== false )
+	            {
+	                return 'true';
+	            }
+	        }
+
+	        // OptimizePress live editor
+	        $builder_path = parse_url( $request_uri, PHP_URL_PATH );
+
+	        if( !is_string( $builder_path ) )
+	        {
+	            $builder_path = strtok( $request_uri, '?#' );
+	        }
+
+	        if( is_string( $builder_path ) )
+	        {
+	            $builder_home_path = parse_url( home_url( '/' ), PHP_URL_PATH );
+
+	            if( is_string( $builder_home_path ) && $builder_home_path !== '/' &&
+	                0 === strpos( $builder_path, rtrim( $builder_home_path, '/' ) ) )
+	            {
+	                $builder_path = substr( $builder_path, strlen( rtrim( $builder_home_path, '/' ) ) );
+	            }
+
+	            if( is_string( $builder_path ) && preg_match( '#^/op-builder/\d+/?$#', $builder_path ) )
 	            {
 	                return 'true';
 	            }
@@ -1448,6 +1577,10 @@ final class MyAgilePrivacy {
 			'customer_email',
 			'parse_config',
 			'dpo_email',
+			'pe_confirm_time',
+			'ccpa_request_url',
+			'ccpa_toll_free',
+			'ccpa_admt_form_url',
 		);
 
 		return $do_not_send_in_clear_settings_key;
@@ -1456,8 +1589,6 @@ final class MyAgilePrivacy {
 
 	/**
 	 * Whitelist of settings keys that can be exported and imported.
-	 *
-	 * Explicit allow-list: only genuine, portable user-configuration keys are listed below; anything not listed is intentionally non-portable.
 	 */
 	public static function get_portable_settings_keys()
 	{
@@ -1510,7 +1641,7 @@ final class MyAgilePrivacy {
 			'background', 'heading_background_color', 'heading_text_color', 'text', 'show_buttons_icons',
 			'button_accept_link_color', 'button_accept_button_color',
 			'button_reject_link_color', 'button_reject_button_color',
-			'button_customize_link_color', 'button_customize_button_color',
+			'button_customize_link_color', 'button_customize_button_color', 'banner_image_id',
 		);
 	}
 
@@ -1536,8 +1667,6 @@ final class MyAgilePrivacy {
 
 	/**
 	 * Keeps the appearance values that are inside their domain, in their stored type.
-	 *
-	 * A value out of domain is dropped, so the saved setting keeps its place.
 	 */
 	public static function sanitise_banner_variant( $values )
 	{
@@ -1564,6 +1693,7 @@ final class MyAgilePrivacy {
 
 			if( is_array( $value ) || is_object( $value ) ) continue;
 
+			if( $key === 'banner_image_id' ) { if( self::isNumericPhp8( $value ) ) { $clean[ $key ] = max( 0, self::intvalPhp8( $value ) ); } continue; }
 			if( isset( $enums[ $key ] ) )
 			{
 				if( is_string( $value ) && in_array( $value, $enums[ $key ], true ) )
@@ -1792,6 +1922,7 @@ final class MyAgilePrivacy {
 			'completion_percentage'							=>	0,
 
 			'last_update_timestamp'							=>	null,
+			'site_type'										=>	'', 'site_industry' => '',
 
 			'base_location'									=> 	null,
 			'customer_location' 							=> 	null,
@@ -1802,13 +1933,16 @@ final class MyAgilePrivacy {
 			'customer_area_ca'								=>	false,
 			'customer_area_br'								=>	false,
 
+			'customer_area_alabama'							=>	false,
 			'customer_area_california'						=>	false,
 			'customer_area_colorado'						=>	false,
 			'customer_area_connecticut'						=>	false,
 			'customer_area_delaware'						=>	false,
+			'customer_area_florida'							=>	false,
 			'customer_area_indiana'							=>	false,
 			'customer_area_iowa'							=>	false,
 			'customer_area_kentucky'						=>	false,
+			'customer_area_louisiana'						=>	false,
 			'customer_area_maryland'						=>	false,
 			'customer_area_minnesota'						=>	false,
 			'customer_area_montana'							=>	false,
@@ -1816,6 +1950,7 @@ final class MyAgilePrivacy {
 			'customer_area_nevada'							=>	false,
 			'customer_area_new_hampshire'					=>	false,
 			'customer_area_new_jersey'						=>	false,
+			'customer_area_oklahoma'						=>	false,
 			'customer_area_oregon'							=>	false,
 			'customer_area_rhode_island'					=>	false,
 			'customer_area_tennessee'						=>	false,
@@ -1825,19 +1960,23 @@ final class MyAgilePrivacy {
 
 			// per-country override map (ISO alpha-2 lowercase => bool)
 			'geo_force_optout'								=>	array(),
+			'geo_force_block'								=>	array(),
 
 
 			'regulation_gdpr_like'							=>	false,
 			'regulation_gdpr_gb'							=>	false,
 
 
+			'regulation_apdpa'								=>	false,
 			'regulation_ccpa'								=>	false,
 			'regulation_cpa'								=>	false,
 			'regulation_ctdpa'								=>	false,
 			'regulation_dpdpa'								=>	false,
+			'regulation_fdbr'								=>	false,
 			'regulation_incdpa'								=>	false,
 			'regulation_icdpa'								=>	false,
 			'regulation_kcdpa'								=>	false,
+			'regulation_ldpa'								=>	false,
 			'regulation_modpa'								=>	false,
 			'regulation_mcdpa'								=>	false,
 			'regulation_mtcdpa'								=>	false,
@@ -1845,6 +1984,7 @@ final class MyAgilePrivacy {
 			'regulation_nevada'								=>	false,
 			'regulation_nhpa'								=>	false,
 			'regulation_njdpa'								=>	false,
+			'regulation_okcdpa'								=>	false,
 			'regulation_ocpa'								=>	false,
 			'regulation_ridtppa'							=>	false,
 			'regulation_tipa'								=>	false,
@@ -1856,6 +1996,8 @@ final class MyAgilePrivacy {
 			'regulation_lpd'								=>	false,
 			'regulation_lgpd'								=>	false,
 			'regulation_pipeda'								=>	false,
+
+			'us_no_state_law'								=>	false,
 
 
 			'identity_name'									=> 	null,
@@ -1883,6 +2025,55 @@ final class MyAgilePrivacy {
 			'site_features_advertising'						=>	false,
 			'outside_adequate_suppliers'					=>	false,
 
+			'ccpa_sells'									=>	'',
+			'us_ads_gate'									=>	'',
+			'ccpa_shares'									=>	'',
+			'ccpa_sensitive_beyond'							=>	'',
+			'ccpa_minors16'									=>	'',
+			'ccpa_inferences_sold'							=>	'',
+			'us_targeted_ads'								=>	'',
+			'us_profiling'									=>	'',
+			'site_features_ccpa_inferences'					=>	false,
+			'site_features_ccpa_optout_confirmed'			=>	false,
+			'ccpa_optout_confirmed_set'						=>	'',
+			'ccpa_online_only'								=>	'',
+			'ccpa_request_url'								=>	'',
+			'ccpa_toll_free'								=>	'',
+			'ccpa_admt_form_url'							=>	'',
+
+			'ctdpa_llm_gate'								=>	'',
+			'ctdpa_llm_collects'							=>	'',
+			'ctdpa_llm_uses'								=>	'',
+			'ctdpa_llm_sells'								=>	'',
+
+			'tdpsa_sells_sensitive'							=>	'',
+			'tdpsa_sells_biometric'							=>	'',
+			'njmd_sale_excluded'							=>	'',
+			'us_minors_content'								=>	'',
+
+			'us_sensitive'									=>	'',
+			'site_features_us_sens_c1'						=>	false,
+			'site_features_us_sens_c2'						=>	false,
+			'site_features_us_sens_c3'						=>	false,
+			'site_features_us_sens_c4'						=>	false,
+			'site_features_us_sens_c5'						=>	false,
+			'site_features_us_sens_c6'						=>	false,
+			'site_features_us_sens_c7'						=>	false,
+			'site_features_us_sens_c8'						=>	false,
+			'site_features_us_sens_c9'						=>	false,
+			'site_features_us_sens_c10'						=>	false,
+			'site_features_us_sens_c11'						=>	false,
+			'site_features_us_sens_c12'						=>	false,
+			'site_features_us_sens_c13'						=>	false,
+			'site_features_us_sens_c14'						=>	false,
+			'site_features_us_sens_c15'						=>	false,
+			'site_features_us_sens_c16'						=>	false,
+			'site_features_us_sens_c17'						=>	false,
+			'site_features_us_child_u13'					=>	false,
+			'site_features_us_child_13_15'					=>	false,
+			'site_features_us_child_16_17'					=>	false,
+			'site_features_us_child_not_known'				=>	false,
+
 
 			'protection_system_https'						=>	false,
 			'protection_system_log_control'					=>	false,
@@ -1898,6 +2089,7 @@ final class MyAgilePrivacy {
 			'cookie_banner_vertical_position'			=> 	null,
 			'cookie_banner_horizontal_position'			=> 	null,
 			'cookie_banner_size'						=> 	'sizeWideBranded',
+			'banner_image_id'							=> 	0,
 			'cookie_banner_shadow'						=> 	false,
 			'cookie_banner_animation'					=> 	'none',
 			'floating_banner'							=> 	1,
@@ -1914,7 +2106,7 @@ final class MyAgilePrivacy {
 			'show_buttons_icons'						=> 	false,
 			'button_accept_link_color' 					=> 	'#ffffff',
 			'button_accept_button_color' 				=> 	'#3d3d3d',
-			'button_reject_link_color' 					=> 	'#fff',
+			'button_reject_link_color' 					=> 	'#ffffff',
 			'button_reject_button_color' 				=> 	'#3d3d3d',
 			'button_customize_link_color' 				=> 	'#ffffff',
 			'button_customize_button_color' 			=> 	'#3d3d3d',
@@ -2213,6 +2405,7 @@ final class MyAgilePrivacy {
 	{
 		$the_settings = self::get_settings();
 		$rconfig = self::get_rconfig();
+		$map_consent_gen = MAP_Consent_State::gen_of_settings( self::get_option( MAP_PLUGIN_SETTINGS_FIELD, array() ) );
 
 		$internal_debug = false;
 
@@ -2258,7 +2451,7 @@ final class MyAgilePrivacy {
 			'blocked_content_notify_auto_shutdown_time'	=>	$the_settings['blocked_content_notify_auto_shutdown_time'],
 
 			'scan_mode'									=>	$the_settings['scan_mode'],
-			'cookie_reset_timestamp'					=>	( isset( $the_settings['cookie_reset_timestamp'] ) ) ? '_'.$the_settings['cookie_reset_timestamp'] : null,
+			'cookie_reset_timestamp'					=>	( '' !== $map_consent_gen ) ? '_'.$map_consent_gen : null,
 			'show_ntf_bar_on_not_yet_consent_choice'	=>	$the_settings['show_ntf_bar_on_not_yet_consent_choice'],
 
 			'enable_microsoft_cmode'					=> 	$the_settings['enable_microsoft_cmode'],
@@ -2431,13 +2624,29 @@ final class MyAgilePrivacy {
 	/**
 	 * download remote file
 	 */
-	public static function download_remote_file( $remote_filename, $local_filename, $version_number=null, $alt_local_filename=null )
+	public static function download_remote_file( $remote_filename, $local_filename, $version_number=null, $alt_local_filename=null, $expected_sha256=null, $force=false, $tmp_suffix=null )
 	{
+		if( !is_string( $local_filename ) || '' === $local_filename || '.' === $local_filename || '..' === $local_filename ||
+			1 === preg_match( '/[\/\\\\\x00]/', $local_filename ) )
+		{
+			return false;
+		}
+
 		if( defined( 'MAP_DEBUGGER' ) && MAP_DEBUGGER ) MyAgilePrivacy::write_log( "download_remote_file call with param remote_filename=$remote_filename, local_filename=$local_filename, version_number=$version_number, alt_local_filename=$alt_local_filename" );
 
 		$allowed_extensions = array( 'js', 'css', 'json' );
 
 		if( !in_array( strtolower( pathinfo( $local_filename, PATHINFO_EXTENSION ) ), $allowed_extensions, true ) )
+		{
+			return false;
+		}
+
+		if( null !== $expected_sha256 && ( !self::is_sha256_hex( $expected_sha256 ) || !function_exists( 'hash_file' ) ) )
+		{
+			return false;
+		}
+
+		if( null !== $tmp_suffix && ( '' === self::local_cache_tmp_path( $local_filename, $tmp_suffix ) || $alt_local_filename ) )
 		{
 			return false;
 		}
@@ -2461,9 +2670,19 @@ final class MyAgilePrivacy {
 		$expiration_time_in_seconds = 60*60*24;
 		$max_age = time() - $expiration_time_in_seconds;
 
-		$manifest_assoc = self::get_option( MAP_MANIFEST_ASSOC, null );
+		// a forced or staged download skips the freshness checks
+		$check_fresh = ( true !== $force && null === $tmp_suffix );
 
-		if( $manifest_assoc &&
+		// with an expected hash a fresh copy counts only when it matches
+		if( $check_fresh && null !== $expected_sha256 )
+		{
+			$check_fresh = ( is_file( $local_filename_fullpath ) && $expected_sha256 === @hash_file( 'sha256', $local_filename_fullpath ) );
+		}
+
+		$manifest_assoc = $check_fresh ? self::get_option( MAP_MANIFEST_ASSOC, null ) : null;
+
+		if( $check_fresh &&
+			$manifest_assoc &&
 			isset( $manifest_assoc['files'][ $local_filename ] ) &&
 			$manifest_assoc['files'][ $local_filename ] &&
 			$version_number &&
@@ -2493,7 +2712,7 @@ final class MyAgilePrivacy {
 				}
 			}
 		}
-		else
+		elseif( $check_fresh )
 		{
 			if( $alt_local_filename )
 			{
@@ -2514,6 +2733,17 @@ final class MyAgilePrivacy {
 					if( defined( 'MAP_DEBUGGER' ) && MAP_DEBUGGER ) MyAgilePrivacy::write_log( 'check C : no download needed' );
 					return true;
 				}
+			}
+		}
+
+		// a staged copy already in place is reused
+		if( null !== $tmp_suffix && null !== $expected_sha256 )
+		{
+			$staged_existing = self::local_cache_tmp_path( $local_filename, $tmp_suffix );
+
+			if( is_file( $staged_existing ) && $expected_sha256 === @hash_file( 'sha256', $staged_existing ) )
+			{
+				return true;
 			}
 		}
 
@@ -2558,36 +2788,63 @@ final class MyAgilePrivacy {
 			return false;
 		}
 
-		// the old copy goes only once a new one is in hand
-		if( file_exists( $local_filename_fullpath ) )
+		if( null !== $expected_sha256 && $expected_sha256 !== @hash_file( 'sha256', $tmp_file ) )
 		{
-			wp_delete_file( $local_filename_fullpath );
+			if( defined( 'MAP_DEBUGGER' ) && MAP_DEBUGGER ) MyAgilePrivacy::write_log( 'Hash mismatch for remote_filename: ' . $remote_filename );
+
+			if( file_exists( $tmp_file ) ) { wp_delete_file( $tmp_file ); }
+
+			return false;
 		}
 
-		if( $alt_local_filename )
+		// the new copy is written next to the old one and moved over it
+		$staged_suffix = ( null !== $tmp_suffix ) ? $tmp_suffix : self::download_tmp_suffix();
+		$staged = self::local_cache_tmp_path( $local_filename, $staged_suffix );
+		$staged_alt = $alt_local_filename ? self::local_cache_tmp_path( $alt_local_filename, $staged_suffix ) : '';
+
+		$staged_main = ( '' !== $staged && @copy( $tmp_file, $staged ) );
+		$staged_both = ( $staged_main && ( !$alt_local_filename || ( '' !== $staged_alt && @copy( $tmp_file, $staged_alt ) ) ) );
+		$staged_ok = ( $staged_both && ( null === $expected_sha256 || $expected_sha256 === @hash_file( 'sha256', $staged ) ) );
+
+		// the in-place write is kept only for a folder where the staging file could not be created at all
+		$no_staging_room = $staged_main ?
+			( !$staged_both && ( '' === $staged_alt || !file_exists( $staged_alt ) ) ) :
+			( '' === $staged || !file_exists( $staged ) );
+
+		if( $staged_ok && null !== $tmp_suffix )
 		{
-			if( file_exists( $local_alt_filename_fullpath ) )
+			if( file_exists( $tmp_file ) ) { wp_delete_file( $tmp_file ); }
+
+			return true;
+		}
+
+		$copied = ( $staged_ok && self::move_staged_file( $staged, $local_filename_fullpath ) &&
+			( !$alt_local_filename || self::move_staged_file( $staged_alt, $local_alt_filename_fullpath ) ) );
+
+		if( !$staged_ok && $no_staging_room && null === $tmp_suffix )
+		{
+			if( file_exists( $local_filename_fullpath ) ) { wp_delete_file( $local_filename_fullpath ); }
+			if( $alt_local_filename && file_exists( $local_alt_filename_fullpath ) ) { wp_delete_file( $local_alt_filename_fullpath ); }
+
+			$copied = ( @copy( $tmp_file, $local_filename_fullpath ) &&
+				( !$alt_local_filename || @copy( $tmp_file, $local_alt_filename_fullpath ) ) &&
+				( null === $expected_sha256 || $expected_sha256 === @hash_file( 'sha256', $local_filename_fullpath ) ) );
+
+			if( !$copied )
 			{
-				wp_delete_file( $local_alt_filename_fullpath );
+				// a partial copy must not be served as a good file
+				if( file_exists( $local_filename_fullpath ) ) { wp_delete_file( $local_filename_fullpath ); }
+				if( $alt_local_filename && file_exists( $local_alt_filename_fullpath ) ) { wp_delete_file( $local_alt_filename_fullpath ); }
 			}
 		}
 
-		$copied = @copy( $tmp_file, $local_filename_fullpath );
-
-		if( $copied && $alt_local_filename )
-		{
-			$copied = @copy( $tmp_file, $local_alt_filename_fullpath );
-		}
-
 		if( file_exists( $tmp_file ) ) { wp_delete_file( $tmp_file ); }
+		if( '' !== $staged && file_exists( $staged ) ) { wp_delete_file( $staged ); }
+		if( '' !== $staged_alt && file_exists( $staged_alt ) ) { wp_delete_file( $staged_alt ); }
 
 		if( !$copied )
 		{
 			if( defined( 'MAP_DEBUGGER' ) && MAP_DEBUGGER ) MyAgilePrivacy::write_log( 'Error copying remote_filename: ' . $remote_filename );
-
-			// a partial copy must not be served as a good file
-			if( file_exists( $local_filename_fullpath ) ) { wp_delete_file( $local_filename_fullpath ); }
-			if( $local_alt_filename_fullpath && file_exists( $local_alt_filename_fullpath ) ) { wp_delete_file( $local_alt_filename_fullpath ); }
 
 			if( !get_transient( 'map_download_brake' ) ) { set_transient( 'map_download_brake', 1, 12 * HOUR_IN_SECONDS ); }
 			return false;
@@ -2603,6 +2860,68 @@ final class MyAgilePrivacy {
 		}
 
 		return true;
+	}
+
+	/**
+	 * Staging file suffix, the same for the whole request.
+	 */
+	public static function download_tmp_suffix()
+	{
+		static $suffix = null;
+
+		if( null === $suffix )
+		{
+			$suffix = substr( md5( uniqid( (string) mt_rand(), true ) ), 0, 16 );
+		}
+
+		return $suffix;
+	}
+
+	/**
+	 * Full path of the staging file of a cached file, or an empty string.
+	 */
+	public static function local_cache_tmp_path( $local_filename, $suffix )
+	{
+		if( !is_string( $local_filename ) || '' === $local_filename || basename( $local_filename ) !== $local_filename ||
+			!is_string( $suffix ) || 1 !== preg_match( '/^[A-Za-z0-9]{1,32}\z/', $suffix ) )
+		{
+			return '';
+		}
+
+		$directory = self::get_base_directory_for_cache();
+
+		if( !$directory )
+		{
+			return '';
+		}
+
+		return $directory . $local_filename . '.' . $suffix . '.tmp';
+	}
+
+	/**
+	 * Moves a staging file over its target.
+	 */
+	public static function move_staged_file( $staged, $target )
+	{
+		if( !is_string( $staged ) || !is_string( $target ) || '' === $staged || '' === $target || !is_file( $staged ) )
+		{
+			return false;
+		}
+
+		if( @rename( $staged, $target ) )
+		{
+			return true;
+		}
+
+		// a target that cannot be replaced in place is removed first
+		if( file_exists( $target ) )
+		{
+			wp_delete_file( $target );
+
+			return @rename( $staged, $target );
+		}
+
+		return false;
 	}
 
 	/**
@@ -2622,7 +2941,7 @@ final class MyAgilePrivacy {
 			return false;
 		}
 
-		if( !is_dir( $directory ) )
+		if( !is_dir( $directory ) || !function_exists( 'scandir' ) )
 		{
 			return false;
 		}
@@ -2689,7 +3008,6 @@ final class MyAgilePrivacy {
 
 	/**
 	 * Builds the full file path for a given cache key.
-	 * The cache key is sanitized to be safe for use as a filename.
 	 *
 	 * @param string $cache_key Unique identifier for the cached item (e.g. 'head_script_it').
 	 * @return string|null Full file path, or null if the directory cannot be resolved.
@@ -2706,10 +3024,6 @@ final class MyAgilePrivacy {
 
 	/**
 	 * Saves a value to the JSON file cache.
-	 *
-	 * The data is wrapped in a payload envelope containing metadata
-	 * (creation time, expiry time, original key) before being written to disk.
-	 * Uses atomic write (temp file + rename) to prevent file corruption.
 	 *
 	 * @param string $cache_key   Unique identifier for the cached item.
 	 * @param mixed  $data        The data to cache. Must be JSON-serializable.
@@ -2743,8 +3057,7 @@ final class MyAgilePrivacy {
 
 	    if( $json === false ) return false;
 
-	    // Atomic write: write to a temp file first, then rename to the final path.
-	    // rename() is atomic on the same filesystem, preventing partial reads.
+	    // atomic write: temp file, then rename
 	    $tmp_filepath = $filepath . '.tmp.' . uniqid();
 	    $written = file_put_contents( $tmp_filepath, $json, LOCK_EX );
 
@@ -2766,10 +3079,6 @@ final class MyAgilePrivacy {
 
 	/**
 	 * Reads a value from the JSON file cache.
-	 *
-	 * Returns false if the cache file does not exist, is expired, or is corrupted.
-	 * Expired and corrupted files are NOT deleted here - they will be overwritten
-	 * by the next set_json_cache() call
 	 *
 	 * @param string $cache_key Unique identifier for the cached item.
 	 * @param string|null $adv  Module state the entry must carry; null skips the check.
@@ -2813,11 +3122,6 @@ final class MyAgilePrivacy {
 
 	/**
 	 * Invalidates all JSON cache files by setting their expiry to the past.
-	 *
-	 * Files are NOT deleted - they are marked as expired so that the next
-	 * get_json_cache() call returns false and triggers regeneration via set_json_cache().
-	 * This approach ensures no downtime: the old file remains on disk and can still
-	 * be inspected, while the next request will overwrite it with fresh data.
 	 *
 	 * @return int Number of files successfully invalidated.
 	 */
@@ -2883,8 +3187,7 @@ final class MyAgilePrivacy {
 	    $dir = MyAgilePrivacy::get_json_cache_directory();
 	    if( !$dir || !is_dir( $dir ) ) return 0;
 
-	    // The directory is shared across the network while the identifiers restart
-	    // per site: without the blog id this would delete another site's files.
+	    // the directory is shared across a network: the blog id keeps the sites apart
 	    $blog_id = is_multisite() ? get_current_blog_id() : 1;
 	    $files   = glob( $dir . '*' . $fragment . '*_' . $blog_id . '_*.json' );
 
@@ -2915,7 +3218,6 @@ final class MyAgilePrivacy {
 
 	/**
 	 * First value of a post meta entry, or the default when the key is absent.
-	 * The array access happens inside, so the caller never triggers a warning.
 	 */
 	public static function nullCoalesceMetaItem( $all_meta, $key, $default = null )
 	{
@@ -3182,6 +3484,12 @@ final class MyAgilePrivacy {
 		if( $blog && function_exists( 'rocket_clean_domain' ) )
 		{
 			rocket_clean_domain();
+		}
+
+		//Super Page Cache
+		if( $blog )
+		{
+			do_action( 'swcfpc_purge_cache' );
 		}
 
 		//WP Fastest Cache
@@ -3493,15 +3801,15 @@ final class MyAgilePrivacy {
 											isset( $the_settings['button_accept_button_color'] ) &&
 											isset( $the_settings['button_reject_button_color'] ) &&
 											isset( $the_settings['button_customize_button_color'] ) &&
-											$the_settings['button_accept_button_color'] == $the_settings['button_reject_button_color'] &&
-											$the_settings['button_reject_button_color'] == $the_settings['button_customize_button_color'] &&
+											self::clean_hex_color( $the_settings['button_accept_button_color'] ) === self::clean_hex_color( $the_settings['button_reject_button_color'] ) &&
+											self::clean_hex_color( $the_settings['button_reject_button_color'] ) === self::clean_hex_color( $the_settings['button_customize_button_color'] ) &&
 
 											// Check link colors
 											isset( $the_settings['button_accept_link_color'] ) &&
 											isset( $the_settings['button_reject_link_color'] ) &&
 											isset( $the_settings['button_customize_link_color'] ) &&
-											$the_settings['button_accept_link_color'] == $the_settings['button_reject_link_color'] &&
-											$the_settings['button_reject_link_color'] == $the_settings['button_customize_link_color']
+											self::clean_hex_color( $the_settings['button_accept_link_color'] ) === self::clean_hex_color( $the_settings['button_reject_link_color'] ) &&
+											self::clean_hex_color( $the_settings['button_reject_link_color'] ) === self::clean_hex_color( $the_settings['button_customize_link_color'] )
 										),
 			),
 		);
@@ -3736,7 +4044,7 @@ final class MyAgilePrivacy {
 	}
 
 	//f for avoiding polylang filters
-	public static function update_option( $option_name, $new_value )
+	public static function update_option( $option_name, $new_value, $autoload = null )
 	{
 		// keeps the stored appearance out of any write made while a variant is served
 		if( $option_name === MAP_PLUGIN_SETTINGS_FIELD && !empty( self::$banner_overrides ) && is_array( $new_value ) )
@@ -3762,7 +4070,7 @@ final class MyAgilePrivacy {
 
 		if( !$use_alt_option_method )
 		{
-			return update_option( $option_name, $new_value );
+			return ( null === $autoload ) ? update_option( $option_name, $new_value ) : update_option( $option_name, $new_value, $autoload );
 		}
 		else
 		{
@@ -3802,7 +4110,7 @@ final class MyAgilePrivacy {
 			else
 			{
 				// Insert a new option
-				$autoload = 'yes'; // Default autoload setting
+				$autoload = ( false === $autoload || 'no' === $autoload ) ? 'no' : 'yes';
 				$result = $wpdb->insert(
 					$wpdb->options,
 					array(
@@ -3947,7 +4255,7 @@ final class MyAgilePrivacy {
 	}
 
 	/**
-	 * Creates an empty remote configuration once, from an administrator request.
+	 * Creates an empty configuration once, from an administrator request.
 	 */
 	public static function seed_rconfig()
 	{
@@ -3974,6 +4282,90 @@ final class MyAgilePrivacy {
 		) );
 
 		self::drop_option_cache( MAP_PLUGIN_RCONFIG );
+	}
+
+	/**
+	 * Records the geo defaults once; true only when this request wrote them.
+	 */
+	public static function settle_geo_defaults()
+	{
+		global $wpdb;
+
+		if( !defined( 'MAP_PLUGIN_GEO_DEFAULTS' ) || !class_exists( 'MyAgilePrivacyRegulationHelper' ) )
+		{
+			return false;
+		}
+
+		try
+		{
+			// the alternative reader caches the default of an earlier call as if it were stored
+			wp_cache_delete( MAP_PLUGIN_GEO_DEFAULTS, 'options' );
+
+			if( false !== MyAgilePrivacyRegulationHelper::getGeoDefaults() )
+			{
+				return false;
+			}
+
+			// never overwrites a value written meanwhile
+			$affected = $wpdb->query( $wpdb->prepare(
+				"INSERT IGNORE INTO {$wpdb->options} ( option_name, option_value, autoload ) VALUES ( %s, %s, 'no' )",
+				MAP_PLUGIN_GEO_DEFAULTS,
+				self::geo_defaults_value()
+			) );
+
+			self::drop_option_cache( MAP_PLUGIN_GEO_DEFAULTS );
+
+			return ( 1 === $affected );
+		}
+		catch( Exception $e )
+		{
+			return false;
+		}
+		catch( Error $e )
+		{
+			return false;
+		}
+	}
+
+	/**
+	 * Geo defaults, then the regime check, from an authenticated admin request.
+	 */
+	public static function settle_geo_defaults_for_user()
+	{
+		if( !is_user_logged_in() )
+		{
+			return;
+		}
+
+		self::track_geo_regime_for_user( self::settle_geo_defaults() );
+	}
+
+	/**
+	 * Value recorded for the geo defaults.
+	 */
+	private static function geo_defaults_value()
+	{
+		$stored = self::get_option( MAP_PLUGIN_SETTINGS_FIELD, array() );
+		$sp = ( is_array( $stored ) && isset( $stored['site_and_policy_settings'] ) && is_array( $stored['site_and_policy_settings'] ) ) ? $stored['site_and_policy_settings'] : array();
+
+		foreach( array( 'geo_force_optout', 'geo_force_block' ) as $key )
+		{
+			if( isset( $sp[ $key ] ) && is_array( $sp[ $key ] ) && !empty( $sp[ $key ] ) )
+			{
+				return 'none';
+			}
+		}
+
+		$db_version = get_option( 'map_geo_db_version', '' );
+
+		if( !empty( $db_version ) )
+		{
+			return 'none';
+		}
+
+		$failures = get_site_option( 'map_geo_db_failures', array() );
+
+		return empty( $failures ) ? 'keep' : 'none';
 	}
 
 
@@ -4167,8 +4559,7 @@ final class MyAgilePrivacy {
 			$current_lang = $the_settings['default_locale'];
 		}
 
-		//always return a canonical 4char key (fallback en_US) so every downstream
-		//the_translations lookup and JS config stays safe
+		//always a canonical 4char key, en_US when none matches
 		$current_lang_normalized = self::normalizeLocaleTo4Char( $current_lang );
 		$current_lang = $current_lang_normalized ? $current_lang_normalized : 'en_US';
 
@@ -4435,7 +4826,7 @@ final class MyAgilePrivacy {
 			$multilang_default_lang = $sitepress->get_default_language();
 			$wpml_current_lang = defined( 'ICL_LANGUAGE_CODE' ) ? ICL_LANGUAGE_CODE : $multilang_default_lang;
 
-			$language_list = icl_get_languages();
+			$language_list = self::wpml_visible_languages();
 
 			if( !is_array( $language_list ) )
 			{
@@ -4466,7 +4857,7 @@ final class MyAgilePrivacy {
 			$return_data['multilang_language_slugs'] = $language_list_slugs;
 			$return_data['current_language'] = self::resolveMultilangCode( $wpml_current_lang, self::wpml_language_locale( $wpml_current_lang ) );
 			$return_data['multilang_default_lang'] = self::resolveMultilangCode( $multilang_default_lang, self::wpml_language_locale( $multilang_default_lang ) );
-			$return_data['wpml_language_list'] = $language_list;
+			$return_data['wpml_language_list'] = self::wpml_language_entries( $language_list );
 		}
 
 		//Polylang
@@ -4615,38 +5006,36 @@ final class MyAgilePrivacy {
 			$multilang_default_lang = isset( $trp_settings['default-language']) ? $trp_settings['default-language'] : null;
 			$current_language = function_exists( 'trp_get_current_language' ) ? trp_get_current_language() : get_locale();
 
-			//Norsk fix
+			//Norsk
 			if( $current_language == 'nn_NO' )
 			{
 				$current_language = 'nb_NO';
 			}
 
-			//Latvian fix
+			//Latvian
 			if( $current_language == 'lv' )
 			{
 				$current_language = 'lv_LV';
 			}
 
-			//Albanian fix
+			//Albanian
 			if( $current_language == 'sq' )
 			{
 				$current_language = 'sq_AL';
 			}
 
-			$language_list = isset( $trp_settings['translation-languages'] ) ? $trp_settings['translation-languages'] : array();
+			$language_list = ( is_array( $trp_settings ) && isset( $trp_settings['translation-languages'] ) && is_array( $trp_settings['translation-languages'] ) ) ? $trp_settings['translation-languages'] : array();
 			$language_list_codes = array();
 
 			foreach( $language_list as $k => $v )
 			{
-				$the_language_code = substr( $v, 0, 2 );
-
-				//Norsk fix
-				if( $the_language_code == 'nn' )
+				if( !is_string( $v ) || $v === '' )
 				{
-					$the_language_code = 'no';
+					continue;
 				}
 
-				$language_list_codes[] = $the_language_code;
+				// the whole locale decides: nb_NO and nn_NO give no
+				$language_list_codes[] = self::resolveMultilangCode( substr( $v, 0, 2 ), $v );
 			}
 
 			$return_data['language_list_codes'] = $language_list_codes;
@@ -4768,9 +5157,7 @@ final class MyAgilePrivacy {
 		return $return_data;
 	}
 
-	// Strips ONLY the not-selected regulation-family blocks (map_<regulation>_text + aggregates)
-	// from a raw policy source, leaving tokens and every other conditional block intact.
-	// Uses the same booleans/regex as the compile; the removed blocks match the preview. Idempotent.
+	// Strips only the blocks of the regulations not selected, as the compile does.
 	public static function internalMAPStripUnselectedRegulations( $text )
 	{
 		if( ! is_string( $text ) || $text === '' )
@@ -4801,6 +5188,7 @@ final class MyAgilePrivacy {
 		$keys_to_check[] = 'map_any_gdpr_like_text_off';
 		$keys_to_check[] = 'map_any_usa_like_text';
 		$keys_to_check[] = 'map_any_usa_text';
+		$keys_to_check = array_merge( $keys_to_check, array( 'map_us_frame', 'map_us_frame_off', 'map_us_base_text', 'map_us_reply_45_days', 'map_us_minors_asked_no', 'map_us_child_by_parent', 'map_us_child_directed', 'map_us_minors_content_removal', 'map_lpd_transfer_generic' ) );
 
 		foreach( $keys_to_check as $key )
 		{
@@ -4809,22 +5197,31 @@ final class MyAgilePrivacy {
 				continue;
 			}
 
-			$patterns = array(
-				'#(<p class="'.$key.'">).*?(</p>)#s',
-				'#(<span class="'.$key.'">).*?(</span>)#s',
-				'#(<ul class="'.$key.'">).*?(</ul>)#s',
-				'#(<li class="'.$key.'">).*?(</li>)#s',
-				'#(<strong class="'.$key.'">).*?(</strong>)#s',
-			);
+			$text = self::internalMAPStripClass( $text, $key, '' );
+		}
 
-			foreach( $patterns as $pattern )
+		return $text;
+	}
+
+	//removes the blocks of a class from a policy text; on a list the class comes first
+	private static function internalMAPStripClass( $text, $key, $replacement )
+	{
+		$patterns = array(
+			'#(<p class="'.$key.'">).*?(</p>)#s',
+			'#(<span class="'.$key.'">).*?(</span>)#s',
+			'#(<ul class="'.$key.'">).*?(</ul>)#s',
+			'#(<li class="'.$key.'">).*?(</li>)#s',
+			'#(<strong class="'.$key.'">).*?(</strong>)#s',
+			'#<ol class="'.$key.'"(?:\s[^>]*)?>.*?</ol>#s',
+		);
+
+		foreach( $patterns as $pattern )
+		{
+			$replaced = preg_replace( $pattern, $replacement, $text );
+
+			if( null !== $replaced )
 			{
-				$replaced = preg_replace( $pattern, '', $text );
-
-				if( null !== $replaced )
-				{
-					$text = $replaced;
-				}
+				$text = $replaced;
 			}
 		}
 
@@ -4857,7 +5254,7 @@ final class MyAgilePrivacy {
 
 			if( defined( 'MAP_EXPIRED_CALLBACK_URL_DEFAULT' ) )
 			{
-				$the_url = ( $current_lang === 'it_IT' ) ? MAP_EXPIRED_CALLBACK_URL_IT : MAP_EXPIRED_CALLBACK_URL_DEFAULT;
+				$the_url = self::get_expired_callback_url( $current_lang );
 			}
 
 
@@ -4944,29 +5341,17 @@ final class MyAgilePrivacy {
 
 		if( !$templateConfig['map_using_newsletter']  )
 		{
-			$text = preg_replace( '#(<p class="map_marketing_consent">).*?(</p>)#s', '' , $text );
-			$text = preg_replace( '#(<span class="map_marketing_consent">).*?(</span>)#s', '' , $text );
-			$text = preg_replace( '#(<ul class="map_marketing_consent">).*?(</ul>)#s', '' , $text );
-			$text = preg_replace( '#(<li class="map_marketing_consent">).*?(</li>)#s', '' , $text );
-			$text = preg_replace( '#(<strong class="map_marketing_consent">).*?(</strong>)#s', '' , $text );
+			$text = self::internalMAPStripClass( $text, 'map_marketing_consent', '' );
 		}
 
 		if( $remove_dpo_text )
 		{
-			$text = preg_replace( '#(<p class="map_dpo_text">).*?(</p>)#s', '' , $text );
-			$text = preg_replace( '#(<span class="map_dpo_text">).*?(</span>)#s', '' , $text );
-			$text = preg_replace( '#(<ul class="map_dpo_text">).*?(</ul>)#s', '' , $text );
-			$text = preg_replace( '#(<li class="map_dpo_text">).*?(</li>)#s', '' , $text );
-			$text = preg_replace( '#(<strong class="map_dpo_text">).*?(</strong>)#s', '' , $text );
+			$text = self::internalMAPStripClass( $text, 'map_dpo_text', '' );
 		}
 
 		if( $remove_dpo_other_text )
 		{
-			$text = preg_replace( '#(<p class="map_dpo_other_text">).*?(</p>)#s', '' , $text );
-			$text = preg_replace( '#(<span class="map_dpo_other_text">).*?(</span>)#s', '' , $text );
-			$text = preg_replace( '#(<ul class="map_dpo_other_text">).*?(</ul>)#s', '' , $text );
-			$text = preg_replace( '#(<li class="map_dpo_other_text">).*?(</li>)#s', '' , $text );
-			$text = preg_replace( '#(<strong class="map_dpo_other_text">).*?(</strong>)#s', '' , $text );
+			$text = self::internalMAPStripClass( $text, 'map_dpo_other_text', '' );
 		}
 		else
 		{
@@ -5020,11 +5405,7 @@ final class MyAgilePrivacy {
 				{
 					if( $debug_mode ) $empty_text = strtoupper( '['.$key.']' );
 
-					$text = preg_replace( '#(<p class="'.$key.'">).*?(</p>)#s', $empty_text , $text );
-					$text = preg_replace( '#(<span class="'.$key.'">).*?(</span>)#s', $empty_text , $text );
-					$text = preg_replace( '#(<ul class="'.$key.'">).*?(</ul>)#s', $empty_text , $text );
-					$text = preg_replace( '#(<li class="'.$key.'">).*?(</li>)#s', $empty_text , $text );
-					$text = preg_replace( '#(<strong class="'.$key.'">).*?(</strong>)#s', $empty_text , $text );
+					$text = self::internalMAPStripClass( $text, $key, $empty_text );
 
 					$unset_list[] = $key;
 				}
@@ -5045,11 +5426,7 @@ final class MyAgilePrivacy {
 			{
 				if( $debug_mode ) $empty_text = strtoupper( '['.$key.']' );
 
-				$text = preg_replace( '#(<p class="'.$key.'">).*?(</p>)#s', $empty_text , $text );
-				$text = preg_replace( '#(<span class="'.$key.'">).*?(</span>)#s', $empty_text , $text );
-				$text = preg_replace( '#(<ul class="'.$key.'">).*?(</ul>)#s', $empty_text , $text );
-				$text = preg_replace( '#(<li class="'.$key.'">).*?(</li>)#s', $empty_text , $text );
-				$text = preg_replace( '#(<strong class="'.$key.'">).*?(</strong>)#s', $empty_text , $text );
+				$text = self::internalMAPStripClass( $text, $key, $empty_text );
 
 				$unset_list[] = $key;
 			}
@@ -5058,6 +5435,18 @@ final class MyAgilePrivacy {
 				$set_list[] = $key;
 			}
 		}
+
+		$request_url = ( !empty( $templateConfig['map_ccpa_request_url'] ) && isset( $templateConfig['shortcode_ccpa_request_url'] ) && is_string( $templateConfig['shortcode_ccpa_request_url'] ) ) ? $templateConfig['shortcode_ccpa_request_url'] : '';
+		$text = str_replace( '[ccpa_request_url]', esc_url( $request_url ), $text );
+		$processed_keys[] = 'shortcode_ccpa_request_url';
+
+		$admt_form_url = ( !empty( $templateConfig['map_ccpa_admt_form'] ) && isset( $templateConfig['shortcode_ccpa_admt_form_url'] ) && is_string( $templateConfig['shortcode_ccpa_admt_form_url'] ) ) ? $templateConfig['shortcode_ccpa_admt_form_url'] : '';
+		$text = str_replace( '[ccpa_admt_form_url]', esc_url( $admt_form_url ), $text );
+		$processed_keys[] = 'shortcode_ccpa_admt_form_url';
+
+		$toll_free = ( !empty( $templateConfig['map_ccpa_toll_free'] ) && isset( $templateConfig['shortcode_ccpa_toll_free'] ) && is_string( $templateConfig['shortcode_ccpa_toll_free'] ) ) ? $templateConfig['shortcode_ccpa_toll_free'] : '';
+		$text = str_replace( '[ccpa_toll_free]', esc_html( $toll_free ), $text );
+		$processed_keys[] = 'shortcode_ccpa_toll_free';
 
 		foreach( $templateConfig as $templateConfigKey => $templateConfigItem )
 		{
@@ -5072,11 +5461,10 @@ final class MyAgilePrivacy {
 					{
 						if( $debug_mode ) $empty_text = strtoupper( '['.$templateConfigKey.']' );
 
-						$text = preg_replace( '#(<p class="'.$templateConfigKey.'">).*?(</p>)#s', $empty_text , $text );
-						$text = preg_replace( '#(<span class="'.$templateConfigKey.'">).*?(</span>)#s', $empty_text , $text );
-						$text = preg_replace( '#(<ul class="'.$templateConfigKey.'">).*?(</ul>)#s', $empty_text , $text );
-						$text = preg_replace( '#(<li class="'.$templateConfigKey.'">).*?(</li>)#s', $empty_text , $text );
-						$text = preg_replace( '#(<strong class="'.$templateConfigKey.'">).*?(</strong>)#s', $empty_text , $text );
+						if( strpos( $text, 'class="'.$templateConfigKey.'"' ) !== false )
+						{
+							$text = self::internalMAPStripClass( $text, $templateConfigKey, $empty_text );
+						}
 
 						$unset_list[] = $templateConfigKey;
 					}
@@ -5123,7 +5511,65 @@ final class MyAgilePrivacy {
 
 		if( $caller == 'frontend' )
 		{
+			$unwrapped = preg_replace( '#<p(?:\s[^>]*)?>\s*(\[cookie_list\])\s*</p>#i', '$1', $text );
+
+			if( is_string( $unwrapped ) )
+			{
+				$text = $unwrapped;
+			}
+
+			$cookie_list_at = strpos( $text, '[cookie_list]' );
+
+			if( false !== $cookie_list_at && false === strpos( $text, 'id="'.self::MAP_COOKIE_LIST_ANCHOR_ID.'"' ) )
+			{
+				$text = substr_replace( $text, '<span id="'.esc_attr( self::MAP_COOKIE_LIST_ANCHOR_ID ).'"></span>', $cookie_list_at, 0 );
+			}
+
 			$text = str_replace( '[cookie_list]', $cookie_list_html, $text );
+
+			// the outcome does not say which form failed: the error goes to the first block shown, sale, limit, profiling
+			$map_sale_block = ( false !== strpos( $text, '[ccpa_optout_buttons]' ) );
+			$map_limit_block = ( false !== strpos( $text, '[ccpa_limit_buttons]' ) );
+			$map_error_free = true;
+			$map_error_anchor = '';
+
+			if( $map_sale_block )
+			{
+				$map_sale_anchor = ( 'n' === self::us_optout_variant() ) ? self::MAP_US_OPTOUT_ANCHOR_ID : self::MAP_CCPA_ANCHOR_ID;
+				$ccpa_buttons = self::render_ccpa_policy_buttons( $map_limit_block ? array( 'sale' ) : array( 'sale', 'limit' ) );
+
+				if( '' !== $ccpa_buttons )
+				{
+					$map_error_free = false;
+					$map_error_anchor = $map_sale_anchor;
+				}
+
+				// a paragraph holding only the placeholder gives way to the block: forms cannot sit in a paragraph
+				$text = preg_replace( '#<p(?:\s[^>]*)?>\s*\[ccpa_optout_buttons\]\s*</p>#i', addcslashes( $ccpa_buttons, '\\$' ), $text );
+				$text = str_replace( '[ccpa_optout_buttons]', $ccpa_buttons, $text );
+			}
+
+			if( $map_limit_block )
+			{
+				$limit_buttons = self::render_ccpa_policy_buttons( array( 'limit' ), $map_error_free, self::MAP_CCPA_LIMIT_ANCHOR_ID, $map_error_free ? self::MAP_CCPA_LIMIT_ANCHOR_ID : $map_error_anchor );
+
+				if( '' !== $limit_buttons && $map_error_free )
+				{
+					$map_error_free = false;
+					$map_error_anchor = self::MAP_CCPA_LIMIT_ANCHOR_ID;
+				}
+
+				$text = preg_replace( '#<p(?:\s[^>]*)?>\s*\[ccpa_limit_buttons\]\s*</p>#i', addcslashes( $limit_buttons, '\\$' ), $text );
+				$text = str_replace( '[ccpa_limit_buttons]', $limit_buttons, $text );
+			}
+
+			if( false !== strpos( $text, '[us_profiling_buttons]' ) )
+			{
+				$profiling_buttons = self::render_ccpa_policy_buttons( array( 'profiling' ), $map_error_free, self::MAP_US_PROFILING_ANCHOR_ID, $map_error_free ? self::MAP_US_PROFILING_ANCHOR_ID : $map_error_anchor );
+
+				$text = preg_replace( '#<p(?:\s[^>]*)?>\s*\[us_profiling_buttons\]\s*</p>#i', addcslashes( $profiling_buttons, '\\$' ), $text );
+				$text = str_replace( '[us_profiling_buttons]', $profiling_buttons, $text );
+			}
 
 			if( $the_settings['wrap_shortcodes'] )
 			{
@@ -5132,6 +5578,15 @@ final class MyAgilePrivacy {
 
 			$text = '<!--googleoff: all-->'.$text.'<!--googleon: all-->';
 
+		}
+		else
+		{
+			$text = preg_replace( '#<p(?:\s[^>]*)?>\s*\[ccpa_optout_buttons\]\s*</p>#i', '', $text );
+			$text = str_replace( '[ccpa_optout_buttons]', '', $text );
+			$text = preg_replace( '#<p(?:\s[^>]*)?>\s*\[ccpa_limit_buttons\]\s*</p>#i', '', $text );
+			$text = str_replace( '[ccpa_limit_buttons]', '', $text );
+			$text = preg_replace( '#<p(?:\s[^>]*)?>\s*\[us_profiling_buttons\]\s*</p>#i', '', $text );
+			$text = str_replace( '[us_profiling_buttons]', '', $text );
 		}
 
 		return $text;
@@ -5472,7 +5927,7 @@ final class MyAgilePrivacy {
 		return get_permalink( $page_id );
 	}
 
-	//fixed get_locale / get_user_locale
+	//get_locale / get_user_locale by WordPress version
 	public static function get_locale()
 	{
 		if( version_compare( $GLOBALS['wp_version'], '4.7', '<' ) )
@@ -5529,9 +5984,6 @@ final class MyAgilePrivacy {
 	/**
 	 * Returns the plugin URL, normalized to the current site scheme.
 	 *
-	 * Handles multisite by replacing network_site_url() with the current
-	 * site URL, then enforces the correct http/https scheme via is_ssl().
-	 *
 	 * @param string $file Absolute path to the plugin file (__FILE__).
 	 * @return string Fully qualified plugin URL with correct scheme.
 	 */
@@ -5548,9 +6000,6 @@ final class MyAgilePrivacy {
 	/**
 	 * Returns a protocol-relative URL to a plugin endpoint.
 	 *
-	 * The scheme is inherited from the page by the browser, so the request
-	 * stays same-scheme regardless of is_ssl()/home/siteurl or reverse proxies.
-	 *
 	 * @param string $file     Absolute path to the plugin file (__FILE__).
 	 * @param string $sub_path Path appended to the plugin URL, e.g. 'api/api.php'.
 	 * @return string Protocol-relative URL, e.g. //host/wp-content/.../api.php
@@ -5563,12 +6012,6 @@ final class MyAgilePrivacy {
 
 	/**
 	 * Detects whether the current web server is Nginx.
-	 *
-	 * Uses WordPress global variables set in wp-includes/vars.php as primary source,
-	 * with a fallback to SERVER_SOFTWARE string detection.
-	 *
-	 * Note: detection may be unreliable behind reverse proxies (e.g. Cloudflare),
-	 * in which case the function returns null.
 	 *
 	 * @return bool|null True if Nginx, false if not Nginx, null if unable to determine.
 	 */
@@ -5644,7 +6087,6 @@ final class MyAgilePrivacy {
 
     /**
      * Check if WordPress can perform remote HTTP requests.
-     * Uses curl or allow_url_fopen - both work in CLI/cron context.
      *
      * @return bool
      */
@@ -5697,9 +6139,7 @@ final class MyAgilePrivacy {
 	}
 
 	/**
-	 * Puts the access guards in the log directory, whether or not anything is
-	 * being logged right now: a directory left over from an earlier run has to be
-	 * covered too.
+	 * Puts the access guards in the log directory, whether or not anything is being logged.
 	 *
 	 * @access   public
 	 */
@@ -5822,6 +6262,11 @@ final class MyAgilePrivacy {
 
 		$already_run = true;
 
+		if( isset( $_GET['map_ccpa'] ) )
+		{
+			self::ccpa_return_nocache();
+		}
+
 		$the_settings = self::get_settings();
 
 		if( !( isset( $the_settings['is_on'] ) && $the_settings['is_on'] ) || !self::is_non_page_request() )
@@ -5861,6 +6306,380 @@ final class MyAgilePrivacy {
 	public static function is_plain_version( $version )
 	{
 		return ( is_string( $version ) && 1 === preg_match( '/^\d+(\.\d+)*\z/', $version ) );
+	}
+
+	/**
+	 * True for a three-part release number.
+	 */
+	public static function is_release_version( $version )
+	{
+		return ( is_string( $version ) && 1 === preg_match( '/^[0-9]+\.[0-9]+\.[0-9]+\z/', $version ) );
+	}
+
+	/**
+	 * True for a lowercase hexadecimal sha256.
+	 */
+	public static function is_sha256_hex( $value )
+	{
+		return ( is_string( $value ) && 1 === preg_match( '/^[0-9a-f]{64}\z/', $value ) );
+	}
+
+	/**
+	 * Artifact of a local file name, or an empty string for a name outside the list.
+	 */
+	public static function site_manifest_name_artifact( $name )
+	{
+		if( !is_string( $name ) )
+		{
+			return '';
+		}
+
+		$fixed = array(
+			'cookie-shield.js'        => 'cookie-shield',
+			'MyAgilePrivacyIabTCF.js' => 'iab',
+			'vendor-list.json'        => 'iab-data',
+			'googleVendors.json'      => 'iab-data',
+			'map_loader.js'           => 'map-loader',
+		);
+
+		if( isset( $fixed[ $name ] ) )
+		{
+			return $fixed[ $name ];
+		}
+
+		if( 1 === preg_match( '/^common-[a-z]{2}(-[a-z]{2,4})?\.json\z/', $name ) )
+		{
+			return 'iab';
+		}
+
+		if( 1 === preg_match( '/^purposes-[a-z]{2}(-[a-z]{2,4})?\.json\z/', $name ) )
+		{
+			return 'iab-data';
+		}
+
+		return '';
+	}
+
+	/**
+	 * True for a local file name the site manifest may list.
+	 */
+	public static function site_manifest_allowed_name( $name )
+	{
+		return ( '' !== self::site_manifest_name_artifact( $name ) );
+	}
+
+	/**
+	 * Lowest accepted version of an artifact, or an empty string.
+	 */
+	public static function site_manifest_min_version( $artifact )
+	{
+		$constants = array(
+			'cookie-shield' => 'MAP_SITE_MANIFEST_MIN_SHIELD',
+			'iab'           => 'MAP_SITE_MANIFEST_MIN_IAB',
+			'map-loader'    => 'MAP_SITE_MANIFEST_MIN_LOADER',
+		);
+
+		if( !is_string( $artifact ) || !isset( $constants[ $artifact ] ) || !defined( $constants[ $artifact ] ) )
+		{
+			return '';
+		}
+
+		$min = constant( $constants[ $artifact ] );
+
+		return self::is_release_version( $min ) ? $min : '';
+	}
+
+	/**
+	 * Release number an artifact is pinned to, or an empty string.
+	 */
+	public static function release_pin( $artifact )
+	{
+		$constants = array(
+			'cookie-shield' => 'MAP_SHIELD_RELEASE',
+			'iab'           => 'MAP_IAB_RELEASE',
+			'map-loader'    => 'MAP_LOADER_RELEASE',
+		);
+
+		if( !is_string( $artifact ) || !isset( $constants[ $artifact ] ) || !defined( $constants[ $artifact ] ) )
+		{
+			return '';
+		}
+
+		$pin = constant( $constants[ $artifact ] );
+
+		return self::is_release_version( $pin ) ? $pin : '';
+	}
+
+	/**
+	 * Fingerprint of the site manifest entries.
+	 */
+	public static function site_manifest_fp( $files )
+	{
+		if( !is_array( $files ) )
+		{
+			return '';
+		}
+
+		$sorted = array();
+
+		foreach( $files as $name => $entry )
+		{
+			if( is_array( $entry ) )
+			{
+				ksort( $entry, SORT_STRING );
+			}
+
+			$sorted[ $name ] = $entry;
+		}
+
+		ksort( $sorted, SORT_STRING );
+
+		$json = json_encode( $sorted );
+
+		return is_string( $json ) ? hash( 'sha256', $json ) : '';
+	}
+
+	/**
+	 * Validated site manifest, or an empty array.
+	 */
+	public static function parse_site_manifest( $raw )
+	{
+		if( !is_array( $raw ) ||
+			array_key_exists( 'withdrawn', $raw ) ||
+			!isset( $raw['format'] ) || !( is_int( $raw['format'] ) || is_string( $raw['format'] ) ) ||
+			!self::looseEqualsPhp8( $raw['format'], MAP_SITE_MANIFEST_FORMAT ) ||
+			!isset( $raw['for'] ) || !is_string( $raw['for'] ) ||
+			1 !== preg_match( '/^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?\z/', $raw['for'] ) ||
+			!isset( $raw['fp'] ) || !self::is_sha256_hex( $raw['fp'] ) ||
+			!isset( $raw['files'] ) || !is_array( $raw['files'] ) ||
+			count( $raw['files'] ) < 1 || count( $raw['files'] ) > 128 ||
+			!isset( $raw['files']['cookie-shield.js'] ) )
+		{
+			return array();
+		}
+
+		$entry_keys = array( 'a', 'host', 'iab', 'kind', 'path', 'sha256', 'version' );
+		$code_versions = array();
+
+		foreach( $raw['files'] as $name => $entry )
+		{
+			$artifact = self::site_manifest_name_artifact( $name );
+
+			if( '' === $artifact || !is_array( $entry ) )
+			{
+				return array();
+			}
+
+			foreach( $entry as $entry_key => $entry_value )
+			{
+				if( !in_array( $entry_key, $entry_keys, true ) )
+				{
+					return array();
+				}
+			}
+
+			if( !isset( $entry['a'] ) || $entry['a'] !== $artifact ||
+				!isset( $entry['host'] ) || $entry['host'] !== 'map' ||
+				!isset( $entry['kind'] ) || !isset( $entry['path'] ) ||
+				!isset( $entry['version'] ) || !self::is_release_version( $entry['version'] ) )
+			{
+				return array();
+			}
+
+			$is_iab = ( 'iab' === $artifact || 'iab-data' === $artifact );
+
+			if( $is_iab !== ( array_key_exists( 'iab', $entry ) && true === $entry['iab'] ) ||
+				( !$is_iab && array_key_exists( 'iab', $entry ) ) )
+			{
+				return array();
+			}
+
+			if( 'iab-data' === $artifact )
+			{
+				if( $entry['kind'] !== 'data' || array_key_exists( 'sha256', $entry ) ||
+					$entry['path'] !== 'MyAgilePrivacyIabTCF/' . $name )
+				{
+					return array();
+				}
+
+				continue;
+			}
+
+			if( $entry['kind'] !== 'code' ||
+				!isset( $entry['sha256'] ) || !self::is_sha256_hex( $entry['sha256'] ) ||
+				$entry['path'] !== 'releases/' . $artifact . '/' . $entry['version'] . '/' . $name ||
+				( isset( $code_versions[ $artifact ] ) && $code_versions[ $artifact ] !== $entry['version'] ) )
+			{
+				return array();
+			}
+
+			$code_versions[ $artifact ] = $entry['version'];
+		}
+
+		if( isset( $code_versions['iab'] ) && !isset( $raw['files']['MyAgilePrivacyIabTCF.js'] ) )
+		{
+			return array();
+		}
+
+		foreach( $code_versions as $artifact => $version )
+		{
+			$min = self::site_manifest_min_version( $artifact );
+
+			if( '' === $min || version_compare( $version, $min, '<' ) )
+			{
+				return array();
+			}
+		}
+
+		if( self::site_manifest_fp( $raw['files'] ) !== $raw['fp'] )
+		{
+			return array();
+		}
+
+		return array(
+			'format' => MAP_SITE_MANIFEST_FORMAT,
+			'for'    => $raw['for'],
+			'fp'     => $raw['fp'],
+			'files'  => $raw['files'],
+		);
+	}
+
+	/**
+	 * Stored form of a license code, or an empty string.
+	 */
+	public static function site_manifest_lic( $license_code )
+	{
+		if( !is_scalar( $license_code ) || is_bool( $license_code ) || '' === (string) $license_code )
+		{
+			return '';
+		}
+
+		return hash( 'sha256', (string) $license_code );
+	}
+
+	/**
+	 * True when the stored site manifest applies to this installation.
+	 */
+	public static function site_manifest_usable( $stored )
+	{
+		if( !is_array( $stored ) || !isset( $stored['lic'] ) || !self::is_sha256_hex( $stored['lic'] ) ||
+			!function_exists( 'hash_file' ) || is_multisite() )
+		{
+			return false;
+		}
+
+		$manifest = self::parse_site_manifest( $stored );
+
+		if( empty( $manifest ) || $manifest['for'] !== MAP_PLUGIN_VERSION )
+		{
+			return false;
+		}
+
+		$settings = self::get_settings();
+
+		if( !is_array( $settings ) ||
+			!isset( $settings['pa'] ) || !is_scalar( $settings['pa'] ) || !self::looseEqualsPhp8( $settings['pa'], 1 ) )
+		{
+			return false;
+		}
+
+		$lic = self::site_manifest_lic( isset( $settings['license_code'] ) ? $settings['license_code'] : null );
+
+		return ( '' !== $lic && $lic === $stored['lic'] );
+	}
+
+	/**
+	 * Validated file list of a release folder, name => sha256, or an empty array.
+	 */
+	public static function parse_release_files( $raw, $artifact, $version )
+	{
+		$main = array(
+			'cookie-shield' => 'cookie-shield.js',
+			'iab'           => 'MyAgilePrivacyIabTCF.js',
+			'map-loader'    => 'map_loader.js',
+		);
+
+		if( !is_string( $artifact ) || !isset( $main[ $artifact ] ) || !self::is_release_version( $version ) )
+		{
+			return array();
+		}
+
+		if( is_string( $raw ) )
+		{
+			$raw = ( strlen( $raw ) <= 16384 ) ? json_decode( $raw, true ) : null;
+		}
+
+		if( !is_array( $raw ) ||
+			!isset( $raw['format'] ) || !( is_int( $raw['format'] ) || is_string( $raw['format'] ) ) ||
+			!self::looseEqualsPhp8( $raw['format'], 1 ) ||
+			!isset( $raw['artifact'] ) || $raw['artifact'] !== $artifact ||
+			!isset( $raw['version'] ) || $raw['version'] !== $version ||
+			!isset( $raw['files'] ) || !is_array( $raw['files'] ) ||
+			count( $raw['files'] ) < 1 || count( $raw['files'] ) > 64 ||
+			!isset( $raw['files'][ $main[ $artifact ] ] ) )
+		{
+			return array();
+		}
+
+		foreach( $raw['files'] as $name => $sha256 )
+		{
+			if( self::site_manifest_name_artifact( $name ) !== $artifact || !self::is_sha256_hex( $sha256 ) )
+			{
+				return array();
+			}
+		}
+
+		return $raw['files'];
+	}
+
+	/**
+	 * Reads the file list of a release folder: array( 'code' => HTTP status or 0, 'files' => parse_release_files() ).
+	 */
+	public static function fetch_release_files( $artifact, $version )
+	{
+		$result = array( 'code' => 0, 'files' => array() );
+
+		if( !is_string( $artifact ) || !in_array( $artifact, array( 'cookie-shield', 'iab', 'map-loader' ), true ) ||
+			!self::is_release_version( $version ) || self::$cdn_unreachable )
+		{
+			return $result;
+		}
+
+		$response = wp_remote_get( 'https://localcdn.myagileprivacy.com/releases/' . $artifact . '/' . $version . '/files.json', array(
+			'timeout'             => 10,
+			'redirection'         => 0,
+			'sslverify'           => true,
+			'limit_response_size' => 16385,
+		) );
+
+		if( is_wp_error( $response ) )
+		{
+			if( 'http_request_failed' === $response->get_error_code() )
+			{
+				self::$cdn_unreachable = true;
+
+				if( !get_transient( 'map_download_brake' ) ) { set_transient( 'map_download_brake', 1, 12 * HOUR_IN_SECONDS ); }
+			}
+
+			return $result;
+		}
+
+		$code = wp_remote_retrieve_response_code( $response );
+		$result['code'] = is_scalar( $code ) ? self::intvalPhp8( $code ) : 0;
+
+		if( 200 !== $result['code'] )
+		{
+			return $result;
+		}
+
+		$body = wp_remote_retrieve_body( $response );
+
+		if( is_string( $body ) && strlen( $body ) <= 16384 )
+		{
+			$result['files'] = self::parse_release_files( $body, $artifact, $version );
+		}
+
+		return $result;
 	}
 
 	/**
@@ -5930,9 +6749,9 @@ final class MyAgilePrivacy {
 	}
 
 	/**
-	 * True when the cdn-pack shield replaces the CDN one.
+	 * True when the local shield replaces the CDN one.
 	 */
-	public static function cdn_pack_shield_wins( $pack, $cdn_manifest, $local_caching_allowed )
+	public static function cdn_pack_shield_wins( $pack, $cdn_manifest, $local_caching_allowed, $local_file_exists )
 	{
 		if( !$local_caching_allowed ||
 			!is_array( $pack ) ||
@@ -5941,22 +6760,34 @@ final class MyAgilePrivacy {
 			return false;
 		}
 
-		$cdn_version = null;
+		$min = self::site_manifest_min_version( 'cookie-shield' );
 
-		if( is_array( $cdn_manifest ) &&
-			isset( $cdn_manifest['files'] ) && is_array( $cdn_manifest['files'] ) &&
-			isset( $cdn_manifest['files']['cookie-shield.js'] ) && is_array( $cdn_manifest['files']['cookie-shield.js'] ) &&
-			isset( $cdn_manifest['files']['cookie-shield.js']['version'] ) )
+		if( '' === $min || version_compare( $pack['version'], $min, '<' ) )
 		{
-			$cdn_version = $cdn_manifest['files']['cookie-shield.js']['version'];
+			return false;
 		}
 
-		if( !self::is_plain_version( $cdn_version ) )
+		if( !$local_file_exists )
 		{
 			return true;
 		}
 
-		return version_compare( $pack['version'], $cdn_version, '>' );
+		$local_version = null;
+
+		if( is_array( $cdn_manifest ) &&
+			isset( $cdn_manifest['files'] ) && is_array( $cdn_manifest['files'] ) &&
+			isset( $cdn_manifest['files']['cookie-shield.js'] ) && is_array( $cdn_manifest['files']['cookie-shield.js'] ) &&
+			isset( $cdn_manifest['files']['cookie-shield.js']['local_version'] ) )
+		{
+			$local_version = $cdn_manifest['files']['cookie-shield.js']['local_version'];
+		}
+
+		if( !self::is_plain_version( $local_version ) )
+		{
+			return true;
+		}
+
+		return version_compare( $pack['version'], $local_version, '>' );
 	}
 
 	/**
@@ -6008,6 +6839,879 @@ final class MyAgilePrivacy {
 	}
 
 	/**
+	 * Time of the last revision of the policy texts, 0 when unknown.
+	 */
+	public static function get_policy_revision_time()
+	{
+		$raw = self::get_option( MAP_PLUGIN_POLICY_REVISION, null );
+
+		if( null === $raw )
+		{
+			return self::policy_revision_legacy();
+		}
+
+		return self::policy_revision_value( $raw );
+	}
+
+	/**
+	 * Records now as the last revision of the policy texts.
+	 */
+	public static function touch_policy_revision()
+	{
+		static $touched = array();
+
+		$now = time();
+		$blog = get_current_blog_id();
+
+		if( isset( $touched[ $blog ] ) && $touched[ $blog ] === $now )
+		{
+			return true;
+		}
+
+		$touched[ $blog ] = $now;
+
+		self::drop_option_cache( MAP_PLUGIN_POLICY_REVISION );
+
+		$raw = self::get_option( MAP_PLUGIN_POLICY_REVISION, null );
+		$stored = ( is_scalar( $raw ) && !is_bool( $raw ) ) ? self::intvalPhp8( $raw ) : 0;
+
+		if( $stored >= $now && !self::policy_revision_ahead( $raw ) )
+		{
+			return true;
+		}
+
+		return self::update_option( MAP_PLUGIN_POLICY_REVISION, $now );
+	}
+
+	/**
+	 * Creates the policy revision record once, keeping the date shown so far, and brings back a time stored too far ahead.
+	 */
+	public static function seed_policy_revision()
+	{
+		$raw = self::get_option( MAP_PLUGIN_POLICY_REVISION, null );
+
+		if( null !== $raw && !self::policy_revision_ahead( $raw ) )
+		{
+			return;
+		}
+
+		self::drop_option_cache( MAP_PLUGIN_POLICY_REVISION );
+
+		$raw = self::get_option( MAP_PLUGIN_POLICY_REVISION, null );
+
+		if( null === $raw )
+		{
+			self::update_option( MAP_PLUGIN_POLICY_REVISION, max( self::policy_revision_legacy(), self::policy_revision_gen() ) );
+		}
+		elseif( self::policy_revision_ahead( $raw ) )
+		{
+			self::update_option( MAP_PLUGIN_POLICY_REVISION, time() );
+		}
+	}
+
+	/**
+	 * Carries the dates of earlier versions into the policy revision record, once per update from them.
+	 */
+	public static function seed_policy_revision_on_update( $prev_version )
+	{
+		if( null === $prev_version )
+		{
+			return;
+		}
+
+		if( false !== $prev_version )
+		{
+			$prev = is_scalar( $prev_version ) ? preg_replace( '/\+cdn-pack-.*$/s', '', (string) $prev_version ) : '';
+
+			if( !is_string( $prev ) || version_compare( $prev, '3.4.2', '>=' ) )
+			{
+				return;
+			}
+		}
+
+		self::drop_option_cache( MAP_PLUGIN_POLICY_REVISION );
+
+		$raw = self::get_option( MAP_PLUGIN_POLICY_REVISION, null );
+		$ahead = self::policy_revision_ahead( $raw );
+		$stored = ( is_scalar( $raw ) && !is_bool( $raw ) ) ? self::intvalPhp8( $raw ) : 0;
+		$seed = max( self::policy_revision_legacy(), self::policy_revision_gen() );
+
+		if( $ahead )
+		{
+			self::update_option( MAP_PLUGIN_POLICY_REVISION, max( time(), $seed ) );
+		}
+		elseif( null === $raw || $seed > $stored )
+		{
+			self::update_option( MAP_PLUGIN_POLICY_REVISION, max( $stored, $seed ) );
+		}
+	}
+
+	// True when the stored time is ahead of the clock.
+	private static function policy_revision_ahead( $raw )
+	{
+		return ( is_scalar( $raw ) && !is_bool( $raw ) && self::intvalPhp8( $raw ) > time() + 600 );
+	}
+
+	// Stored generation as a date, 0 when it cannot be one.
+	private static function policy_revision_gen()
+	{
+		$gen = MAP_Consent_State::gen_from_db();
+
+		if( '' === $gen || (string) MAP_CONSENT_FIXED_GEN === $gen || (int) $gen > time() + 600 )
+		{
+			return 0;
+		}
+
+		return (int) $gen;
+	}
+
+	/**
+	 * A service entering or leaving the published list revises the policy.
+	 */
+	public static function note_service_status( $new_status, $old_status, $post )
+	{
+		if( !is_object( $post ) || !isset( $post->post_type ) || MAP_POST_TYPE_COOKIES !== $post->post_type )
+		{
+			return;
+		}
+
+		if( ( 'publish' === $new_status ) === ( 'publish' === $old_status ) )
+		{
+			return;
+		}
+
+		self::touch_policy_revision();
+	}
+
+	/**
+	 * A published service deleted for good revises the policy.
+	 */
+	public static function note_service_deleted( $post_id, $post = null )
+	{
+		if( !is_object( $post ) )
+		{
+			$post = get_post( $post_id );
+		}
+
+		if( !is_object( $post ) || !isset( $post->post_type ) || MAP_POST_TYPE_COOKIES !== $post->post_type || 'publish' !== $post->post_status )
+		{
+			return;
+		}
+
+		self::touch_policy_revision();
+	}
+
+	/**
+	 * Consent keys of the published custom entries: ID => '_c<N>'. $ordered_ids is the order of the caller's own query.
+	 *
+	 * @param array|null $ordered_ids published entry IDs, null for the stored order
+	 * @return array
+	 */
+	public static function custom_service_keys( $ordered_ids = null )
+	{
+		$given = is_array( $ordered_ids );
+		$ids   = array();
+
+		if( $given )
+		{
+			foreach( $ordered_ids as $id )
+			{
+				$id = ( is_int( $id ) || ( is_string( $id ) && ctype_digit( $id ) ) ) ? self::intvalPhp8( $id ) : 0;
+
+				if( $id > 0 )
+				{
+					$ids[] = $id;
+				}
+			}
+		}
+
+		$slot = get_current_blog_id() . ':' . ( $given ? 'ids:' . md5( implode( ',', $ids ) ) : 'sql' );
+
+		if( isset( self::$custom_keys_cache[ $slot ] ) )
+		{
+			return self::$custom_keys_cache[ $slot ];
+		}
+
+		if( !$given )
+		{
+			$ids = self::custom_keys_frontend_ids( 0 );
+		}
+
+		$frozen  = self::custom_keys_frozen();
+		$planned = $frozen ? array() : self::custom_keys_lock_plan();
+
+		self::$custom_keys_cache[ $slot ] = self::custom_keys_resolve( self::custom_keys_rows( $ids ), $frozen, $planned );
+
+		return self::$custom_keys_cache[ $slot ];
+	}
+
+	/**
+	 * Whether the keys of the custom entries are frozen; $fresh reads the database.
+	 */
+	public static function custom_keys_frozen( $fresh = false )
+	{
+		global $wpdb;
+
+		$blog = get_current_blog_id();
+
+		if( $fresh )
+		{
+			$found = $wpdb->get_var( $wpdb->prepare( "SELECT option_name FROM {$wpdb->options} WHERE option_name = %s LIMIT 1", MAP_PLUGIN_CUSTOM_KEYS_FROZEN ) );
+
+			self::$custom_keys_frozen[ $blog ] = is_string( $found );
+
+			// a stale cached absence would hide the mark from the next requests
+			if( self::$custom_keys_frozen[ $blog ] )
+			{
+				self::drop_option_cache( MAP_PLUGIN_CUSTOM_KEYS_FROZEN );
+			}
+		}
+		elseif( !isset( self::$custom_keys_frozen[ $blog ] ) )
+		{
+			self::$custom_keys_frozen[ $blog ] = ( false !== self::get_option( MAP_PLUGIN_CUSTOM_KEYS_FROZEN, false ) );
+		}
+
+		return self::$custom_keys_frozen[ $blog ];
+	}
+
+	// Keys may be written by signed-in users, the cron and WP-CLI only.
+	private static function custom_keys_writable()
+	{
+		return ( function_exists( 'is_user_logged_in' ) && is_user_logged_in() ) ||
+			( defined( 'DOING_CRON' ) && DOING_CRON ) ||
+			( defined( 'WP_CLI' ) && WP_CLI );
+	}
+
+	// '_c<N>' when the stored value belongs to this entry, null otherwise.
+	private static function custom_key_of( $raw, $post_id )
+	{
+		if( !is_string( $raw ) || !preg_match( '/^(_c(?:[1-9][0-9]{0,9}|0))\|([0-9]+)$/D', $raw, $m ) )
+		{
+			return null;
+		}
+
+		return ( $m[2] === (string) $post_id ) ? $m[1] : null;
+	}
+
+	// Fallback key of an entry without a key of its own.
+	private static function custom_key_is_fallback( $key )
+	{
+		return is_string( $key ) && strlen( $key ) > 3 && '_c0' === substr( $key, 0, 3 );
+	}
+
+	// Published entries of the cookie type in the order of the frontend query.
+	private static function custom_keys_frontend_ids( $exclude_id )
+	{
+		global $wpdb;
+
+		// the frontend query reads IDs first under a persistent object cache; once frozen the order no longer matters
+		$fields = ( wp_using_ext_object_cache() || self::custom_keys_frozen() ) ? "{$wpdb->posts}.ID" : "{$wpdb->posts}.*";
+
+		$rows = $wpdb->get_results( $wpdb->prepare(
+			"SELECT {$fields} FROM {$wpdb->posts} WHERE 1=1 AND {$wpdb->posts}.post_type = %s AND (({$wpdb->posts}.post_status = %s)) ORDER BY {$wpdb->posts}.post_date DESC",
+			MAP_POST_TYPE_COOKIES,
+			'publish'
+		) );
+
+		$ids = array();
+
+		foreach( (array) $rows as $row )
+		{
+			$id = ( is_object( $row ) && isset( $row->ID ) && is_scalar( $row->ID ) ) ? self::intvalPhp8( $row->ID ) : 0;
+
+			if( $id > 0 && $id !== $exclude_id )
+			{
+				$ids[] = $id;
+			}
+		}
+
+		return $ids;
+	}
+
+	// Custom entries among $ids, in that order, with their first stored key: ID => raw value or null.
+	private static function custom_keys_rows( $ids )
+	{
+		global $wpdb;
+
+		$out = array();
+
+		if( empty( $ids ) )
+		{
+			return $out;
+		}
+
+		$ids = array_map( 'intval', $ids );
+		$in  = implode( ', ', array_fill( 0, count( $ids ), '%d' ) );
+
+		$rows = $wpdb->get_results( $wpdb->prepare(
+			"SELECT pm.post_id, pm.meta_key, pm.meta_value FROM {$wpdb->postmeta} pm INNER JOIN {$wpdb->posts} p ON p.ID = pm.post_id WHERE p.post_type = %s AND pm.meta_key IN ( %s, %s ) AND pm.post_id IN ( {$in} ) ORDER BY pm.meta_id ASC",
+			array_merge( array( MAP_POST_TYPE_COOKIES, '_map_remote_id', MAP_CUSTOM_KEY_META ), $ids )
+		) );
+
+		$remote = array();
+		$keys   = array();
+
+		foreach( (array) $rows as $row )
+		{
+			if( !is_object( $row ) || !isset( $row->post_id, $row->meta_key ) || !is_scalar( $row->post_id ) )
+			{
+				continue;
+			}
+
+			$post_id = self::intvalPhp8( $row->post_id );
+
+			if( '_map_remote_id' === $row->meta_key )
+			{
+				$remote[ $post_id ] = true;
+			}
+			elseif( MAP_CUSTOM_KEY_META === $row->meta_key && !array_key_exists( $post_id, $keys ) )
+			{
+				$keys[ $post_id ] = $row->meta_value;
+			}
+		}
+
+		foreach( $ids as $id )
+		{
+			if( !isset( $remote[ $id ] ) )
+			{
+				$out[ $id ] = isset( $keys[ $id ] ) ? $keys[ $id ] : null;
+			}
+		}
+
+		return $out;
+	}
+
+	// Keys of the custom entries in $rows: their own, the planned one or the position before the freeze, the fallback otherwise.
+	private static function custom_keys_resolve( $rows, $frozen, $planned = array() )
+	{
+		$valid = array();
+
+		foreach( $rows as $id => $raw )
+		{
+			$key = self::custom_key_of( $raw, $id );
+
+			if( null !== $key )
+			{
+				$valid[ $id ] = $key;
+			}
+		}
+
+		// a key held twice stays with the lowest ID
+		$owner = array();
+		$by_id = array_keys( $valid );
+		sort( $by_id, SORT_NUMERIC );
+
+		foreach( $by_id as $id )
+		{
+			if( !isset( $owner[ $valid[ $id ] ] ) )
+			{
+				$owner[ $valid[ $id ] ] = $id;
+			}
+		}
+
+		$in_plan = array();
+
+		foreach( $planned as $id => $key )
+		{
+			$in_plan[ $key ] = $id;
+		}
+
+		$out = array();
+		$pos = 0;
+
+		foreach( $rows as $id => $raw )
+		{
+			if( isset( $valid[ $id ] ) && $owner[ $valid[ $id ] ] === $id )
+			{
+				$out[ $id ] = $valid[ $id ];
+			}
+			elseif( !$frozen && !isset( $valid[ $id ] ) && isset( $planned[ $id ] ) && !isset( $owner[ $planned[ $id ] ] ) )
+			{
+				$out[ $id ] = $planned[ $id ];
+			}
+			elseif( !$frozen && !isset( $valid[ $id ] ) && !isset( $owner[ '_c' . $pos ] ) && !isset( $in_plan[ '_c' . $pos ] ) )
+			{
+				$out[ $id ] = '_c' . $pos;
+			}
+			else
+			{
+				$out[ $id ] = '_c0' . $id;
+			}
+
+			$pos++;
+		}
+
+		return $out;
+	}
+
+	// A random key no entry holds.
+	private static function new_custom_key( $taken = array() )
+	{
+		global $wpdb;
+
+		$key = '';
+
+		for( $attempt = 0; $attempt < 3; $attempt++ )
+		{
+			$key = '_c' . wp_rand( 1000000000, 2147483647 );
+
+			if( isset( $taken[ $key ] ) )
+			{
+				continue;
+			}
+
+			$used = $wpdb->get_var( $wpdb->prepare(
+				"SELECT COUNT(*) FROM {$wpdb->postmeta} WHERE meta_key = %s AND meta_value LIKE %s",
+				MAP_CUSTOM_KEY_META,
+				$wpdb->esc_like( $key . '|' ) . '%'
+			) );
+
+			if( '0' === (string) $used )
+			{
+				break;
+			}
+		}
+
+		return $key;
+	}
+
+	// Request cache dropped, then the consumers told.
+	private static function custom_keys_changed( $flush )
+	{
+		self::$custom_keys_cache = array();
+
+		if( $flush )
+		{
+			self::flush_json_cache();
+			self::schedule_page_cache_flush();
+		}
+
+		do_action( 'map_custom_keys_changed' );
+	}
+
+	/**
+	 * Gives each published custom entry without a key the index the frontend shows today, once.
+	 *
+	 * @param int $exclude_id entry that has just entered the published list
+	 * @return bool true when the keys are frozen
+	 */
+	public static function freeze_custom_keys( $exclude_id = 0 )
+	{
+		global $wpdb;
+
+		if( !self::custom_keys_writable() )
+		{
+			return false;
+		}
+
+		if( self::custom_keys_frozen() )
+		{
+			return true;
+		}
+
+		$lock = self::custom_keys_lock_take();
+
+		if( null === $lock )
+		{
+			return false;
+		}
+
+		if( self::custom_keys_frozen( true ) )
+		{
+			self::custom_keys_lock_release( $lock );
+			return true;
+		}
+
+		if( !is_array( $lock['map'] ) )
+		{
+			$lock = self::custom_keys_lock_store( $lock, self::custom_keys_plan( ( is_int( $exclude_id ) && $exclude_id > 0 ) ? $exclude_id : 0 ) );
+
+			if( null === $lock )
+			{
+				return false;
+			}
+		}
+
+		foreach( $lock['map'] as $id => $key )
+		{
+			$post = get_post( $id );
+
+			if( !is_object( $post ) || MAP_POST_TYPE_COOKIES !== $post->post_type || $key === self::custom_key_of( get_post_meta( $id, MAP_CUSTOM_KEY_META, true ), $id ) )
+			{
+				continue;
+			}
+
+			update_post_meta( $id, MAP_CUSTOM_KEY_META, $key . '|' . $id );
+		}
+
+		// an interrupted freeze keeps its lock and plan, and is resumed once the lock is old
+		if( false === $wpdb->query( $wpdb->prepare(
+			"INSERT IGNORE INTO {$wpdb->options} ( option_name, option_value, autoload ) VALUES ( %s, %s, 'yes' )",
+			MAP_PLUGIN_CUSTOM_KEYS_FROZEN,
+			(string) time()
+		) ) )
+		{
+			return false;
+		}
+
+		self::drop_option_cache( MAP_PLUGIN_CUSTOM_KEYS_FROZEN );
+		self::$custom_keys_frozen[ get_current_blog_id() ] = true;
+		self::$custom_keys_cache = array();
+
+		self::custom_keys_lock_release( $lock );
+
+		// keys equal to today's positions change nothing a visitor sees
+		foreach( $lock['map'] as $key )
+		{
+			if( preg_match( '/^_c[1-9][0-9]{9}$/D', $key ) )
+			{
+				self::custom_keys_changed( true );
+				break;
+			}
+		}
+
+		return true;
+	}
+
+	// Keys the freeze writes: ID => '_c<N>' for each published custom entry not holding its key.
+	private static function custom_keys_plan( $exclude_id )
+	{
+		$rows     = self::custom_keys_rows( self::custom_keys_frontend_ids( $exclude_id ) );
+		$resolved = self::custom_keys_resolve( $rows, false );
+		$taken    = array_flip( array_values( $resolved ) );
+		$map      = array();
+
+		foreach( $resolved as $id => $key )
+		{
+			if( $key === self::custom_key_of( $rows[ $id ], $id ) )
+			{
+				continue;
+			}
+
+			if( self::custom_key_is_fallback( $key ) )
+			{
+				$key = self::new_custom_key( $taken );
+				$taken[ $key ] = true;
+			}
+
+			$map[ $id ] = $key;
+		}
+
+		return $map;
+	}
+
+	// Stored lock: raw value, time and plan (null before the plan is stored); null when absent.
+	private static function custom_keys_lock_read()
+	{
+		global $wpdb;
+
+		$raw = $wpdb->get_var( $wpdb->prepare( "SELECT option_value FROM {$wpdb->options} WHERE option_name = %s LIMIT 1", MAP_PLUGIN_CUSTOM_KEYS_LOCK ) );
+
+		if( !is_string( $raw ) )
+		{
+			return null;
+		}
+
+		$data = json_decode( $raw, true );
+		$map  = null;
+
+		if( is_array( $data ) && isset( $data['map'] ) && is_array( $data['map'] ) )
+		{
+			$map = array();
+
+			foreach( $data['map'] as $id => $key )
+			{
+				if( ctype_digit( (string) $id ) && is_string( $key ) && preg_match( '/^_c(?:[1-9][0-9]{0,9}|0)$/D', $key ) )
+				{
+					$map[ self::intvalPhp8( $id ) ] = $key;
+				}
+			}
+		}
+
+		return array(
+			'raw' => $raw,
+			'at'  => ( is_array( $data ) && isset( $data['at'] ) && is_int( $data['at'] ) ) ? $data['at'] : 0,
+			'map' => $map,
+		);
+	}
+
+	// Keys planned by a freeze in progress or interrupted.
+	private static function custom_keys_lock_plan()
+	{
+		$lock = self::custom_keys_lock_read();
+
+		return ( is_array( $lock ) && is_array( $lock['map'] ) ) ? $lock['map'] : array();
+	}
+
+	private static function custom_keys_lock_encode( $map )
+	{
+		return wp_json_encode( array( 'at' => time(), 'n' => wp_rand( 0, 999999 ), 'map' => $map ) );
+	}
+
+	// Takes the freeze lock; an old one is taken over with its plan. Null when another request holds it.
+	private static function custom_keys_lock_take()
+	{
+		global $wpdb;
+
+		$now = time();
+		$map = null;
+		$raw = self::custom_keys_lock_encode( null );
+
+		$affected = $wpdb->query( $wpdb->prepare(
+			"INSERT IGNORE INTO {$wpdb->options} ( option_name, option_value, autoload ) VALUES ( %s, %s, 'no' )",
+			MAP_PLUGIN_CUSTOM_KEYS_LOCK,
+			$raw
+		) );
+
+		if( !$affected )
+		{
+			$held = self::custom_keys_lock_read();
+
+			if( null === $held || ( $held['at'] >= $now - 300 && $held['at'] <= $now + 300 ) )
+			{
+				return null;
+			}
+
+			// only one of the requests that found it old wins the swap
+			$map = $held['map'];
+			$raw = self::custom_keys_lock_encode( $map );
+
+			$affected = $wpdb->query( $wpdb->prepare(
+				"UPDATE {$wpdb->options} SET option_value = %s WHERE option_name = %s AND option_value = %s",
+				$raw,
+				MAP_PLUGIN_CUSTOM_KEYS_LOCK,
+				$held['raw']
+			) );
+		}
+
+		self::drop_option_cache( MAP_PLUGIN_CUSTOM_KEYS_LOCK );
+
+		return ( $affected > 0 ) ? array( 'raw' => $raw, 'map' => $map ) : null;
+	}
+
+	// Saves the plan in the lock before any key is written; null when the lock is no longer this request's.
+	private static function custom_keys_lock_store( $lock, $map )
+	{
+		global $wpdb;
+
+		$raw = self::custom_keys_lock_encode( $map );
+
+		$affected = $wpdb->query( $wpdb->prepare(
+			"UPDATE {$wpdb->options} SET option_value = %s WHERE option_name = %s AND option_value = %s",
+			$raw,
+			MAP_PLUGIN_CUSTOM_KEYS_LOCK,
+			$lock['raw']
+		) );
+
+		self::drop_option_cache( MAP_PLUGIN_CUSTOM_KEYS_LOCK );
+
+		return ( $affected > 0 ) ? array( 'raw' => $raw, 'map' => $map ) : null;
+	}
+
+	private static function custom_keys_lock_release( $lock )
+	{
+		global $wpdb;
+
+		$wpdb->query( $wpdb->prepare(
+			"DELETE FROM {$wpdb->options} WHERE option_name = %s AND option_value = %s",
+			MAP_PLUGIN_CUSTOM_KEYS_LOCK,
+			$lock['raw']
+		) );
+
+		self::drop_option_cache( MAP_PLUGIN_CUSTOM_KEYS_LOCK );
+	}
+
+	/**
+	 * Freezes the keys from admin_init and the cron; the cron tries again when another request holds the lock.
+	 */
+	public static function run_custom_keys_freeze()
+	{
+		if( self::custom_keys_frozen() || self::freeze_custom_keys( 0 ) )
+		{
+			return;
+		}
+
+		if( defined( 'DOING_CRON' ) && DOING_CRON && false === wp_next_scheduled( MAP_CUSTOM_KEYS_FREEZE_HOOK ) )
+		{
+			wp_schedule_single_event( time() + 300, MAP_CUSTOM_KEYS_FREEZE_HOOK );
+		}
+	}
+
+	/**
+	 * Books the freeze in the cron while the keys are not frozen.
+	 */
+	public static function schedule_custom_keys_freeze()
+	{
+		if( !self::custom_keys_frozen() && false === wp_next_scheduled( MAP_CUSTOM_KEYS_FREEZE_HOOK ) )
+		{
+			wp_schedule_single_event( time(), MAP_CUSTOM_KEYS_FREEZE_HOOK );
+		}
+	}
+
+	/**
+	 * Freezes the keys before a write to a custom entry. Returns the post data untouched.
+	 */
+	public static function custom_keys_before_write( $data, $postarr = array() )
+	{
+		if( !is_array( $data ) || !isset( $data['post_type'] ) || MAP_POST_TYPE_COOKIES !== $data['post_type'] || self::custom_keys_frozen() )
+		{
+			return $data;
+		}
+
+		$id = ( is_array( $postarr ) && isset( $postarr['ID'] ) && is_scalar( $postarr['ID'] ) ) ? self::intvalPhp8( $postarr['ID'] ) : 0;
+
+		if( $id > 0 )
+		{
+			$custom = !metadata_exists( 'post', $id, '_map_remote_id' );
+		}
+		else
+		{
+			$custom = !( is_array( $postarr ) && isset( $postarr['meta_input'] ) && is_array( $postarr['meta_input'] ) && array_key_exists( '_map_remote_id', $postarr['meta_input'] ) );
+		}
+
+		if( $custom )
+		{
+			self::freeze_custom_keys( 0 );
+		}
+
+		return $data;
+	}
+
+	/**
+	 * Freezes the keys before a custom entry is deleted for good.
+	 */
+	public static function custom_keys_before_delete( $post_id )
+	{
+		$post = is_scalar( $post_id ) ? get_post( self::intvalPhp8( $post_id ) ) : null;
+
+		if( !is_object( $post ) || MAP_POST_TYPE_COOKIES !== $post->post_type )
+		{
+			return;
+		}
+
+		self::$custom_keys_cache = array();
+
+		if( !self::custom_keys_frozen() && !metadata_exists( 'post', $post->ID, '_map_remote_id' ) )
+		{
+			self::freeze_custom_keys( 0 );
+		}
+	}
+
+	/**
+	 * Freezes the keys on a status change that skipped the write filter, leaving out the entry just published.
+	 */
+	public static function custom_keys_on_transition( $new_status, $old_status, $post )
+	{
+		if( !is_object( $post ) || !isset( $post->post_type, $post->ID ) || MAP_POST_TYPE_COOKIES !== $post->post_type )
+		{
+			return;
+		}
+
+		self::$custom_keys_cache = array();
+
+		if( self::custom_keys_frozen() || metadata_exists( 'post', $post->ID, '_map_remote_id' ) )
+		{
+			return;
+		}
+
+		self::freeze_custom_keys( ( 'publish' === $new_status && 'publish' !== $old_status ) ? (int) $post->ID : 0 );
+	}
+
+	/**
+	 * Gives a new custom entry its own random key once the keys are frozen.
+	 */
+	public static function assign_custom_key( $post_id, $post = null, $update = false )
+	{
+		if( !is_object( $post ) || !isset( $post->post_type, $post->ID ) || MAP_POST_TYPE_COOKIES !== $post->post_type )
+		{
+			return;
+		}
+
+		$post_id = (int) $post->ID;
+
+		if( !self::custom_keys_writable() || !self::custom_keys_frozen() || metadata_exists( 'post', $post_id, '_map_remote_id' ) )
+		{
+			return;
+		}
+
+		if( null !== self::custom_key_of( get_post_meta( $post_id, MAP_CUSTOM_KEY_META, true ), $post_id ) )
+		{
+			return;
+		}
+
+		update_post_meta( $post_id, MAP_CUSTOM_KEY_META, self::new_custom_key() . '|' . $post_id );
+
+		// a published entry served with the fallback until now: copies in cache go, as after a repair
+		if( 'publish' === $post->post_status && $update )
+		{
+			self::custom_keys_changed( true );
+		}
+		elseif( 'publish' === $post->post_status )
+		{
+			self::custom_keys_changed( false );
+		}
+		else
+		{
+			self::$custom_keys_cache = array();
+		}
+	}
+
+	/**
+	 * Gives a random key to the published custom entries left without one, or holding one twice.
+	 */
+	public static function repair_custom_keys()
+	{
+		if( ( defined( 'DOING_AJAX' ) && DOING_AJAX ) || !self::map_can_edit() || !self::custom_keys_frozen() )
+		{
+			return;
+		}
+
+		$resolved = self::custom_keys_resolve( self::custom_keys_rows( self::custom_keys_frontend_ids( 0 ) ), true );
+		$taken    = array_flip( array_values( $resolved ) );
+		$written  = false;
+
+		foreach( $resolved as $id => $key )
+		{
+			if( !self::custom_key_is_fallback( $key ) )
+			{
+				continue;
+			}
+
+			$new = self::new_custom_key( $taken );
+			$taken[ $new ] = true;
+
+			update_post_meta( $id, MAP_CUSTOM_KEY_META, $new . '|' . $id );
+			$written = true;
+		}
+
+		if( $written )
+		{
+			self::custom_keys_changed( true );
+		}
+	}
+
+	// Stored revision time, never later than now; 0 when missing or invalid.
+	private static function policy_revision_value( $raw )
+	{
+		if( !is_scalar( $raw ) || is_bool( $raw ) )
+		{
+			return 0;
+		}
+
+		$value = self::intvalPhp8( $raw );
+
+		return ( $value > 0 ) ? min( $value, time() ) : 0;
+	}
+
+	// Date shown by earlier versions, carried over once.
+	private static function policy_revision_legacy()
+	{
+		$runtime = self::get_scan_runtime();
+
+		return isset( $runtime['last_scan_date_internal'] ) ? self::policy_revision_value( $runtime['last_scan_date_internal'] ) : 0;
+	}
+
+	/**
 	 * Keeps the stored cookie domain in step with the applied one, and books a page cache clear when it changes.
 	 */
 	public static function track_applied_cookie_domain()
@@ -6043,6 +7747,24 @@ final class MyAgilePrivacy {
 		{
 			wp_schedule_single_event( time() + 120, 'map_cookie_domain_cache_flush' );
 		}
+	}
+
+	/**
+	 * Moves a booked clear of the page caches forward; false when none is booked.
+	 */
+	public static function move_page_cache_flush()
+	{
+		$next = wp_next_scheduled( 'map_cookie_domain_cache_flush' );
+
+		if( !is_int( $next ) && !( is_string( $next ) && ctype_digit( $next ) ) )
+		{
+			return false;
+		}
+
+		wp_unschedule_event( (int) $next, 'map_cookie_domain_cache_flush' );
+		wp_schedule_single_event( time() + 120, 'map_cookie_domain_cache_flush' );
+
+		return true;
 	}
 
 	/**
@@ -6084,4 +7806,1489 @@ final class MyAgilePrivacy {
 
 		return self::cookie_cleanup_allowed() ? $domain : $domain . ':n';
 	}
+
+	// second layer tab of the opt-out sections
+	const MAP_CCPA_TAB_ID = 'map-privacy-ccpa-wrapper';
+
+	// anchor of the CCPA section of the Personal Data Policy
+	const MAP_CCPA_ANCHOR_ID = 'map-ccpa-optout';
+
+	// anchor of the profiling buttons of the Personal Data Policy
+	const MAP_US_PROFILING_ANCHOR_ID = 'map-us-profiling';
+
+	// anchor of the buttons of the request to limit of the Personal Data Policy
+	const MAP_CCPA_LIMIT_ANCHOR_ID = 'map-ccpa-limit';
+
+	// anchor of the cookie list of the Cookie Policy
+	const MAP_COOKIE_LIST_ANCHOR_ID = 'map-cookie-list';
+
+	// anchor of the opt-out section of the Personal Data Policy without California
+	const MAP_US_OPTOUT_ANCHOR_ID = 'map-us-optout';
+
+	/**
+	 * Whether the US privacy request tools are confirmed and provided.
+	 *
+	 * @param MyAgilePrivacyRegulationHelper $helper
+	 * @return bool
+	 */
+	private static function us_tools_available( $helper )
+	{
+		return ( $helper->isCcpaOptoutConfirmed() &&
+			function_exists( 'map_call_advanced_optout_available' ) &&
+			map_call_advanced_optout_available() );
+	}
+
+	/**
+	 * Opt-out section that is on: 'ca' (California), 'n' (other US states) or ''.
+	 *
+	 * @param MyAgilePrivacyRegulationHelper|null $helper
+	 * @return string
+	 */
+	public static function us_optout_variant( $helper = null )
+	{
+		if( !is_object( $helper ) )
+		{
+			$helper = new MyAgilePrivacyRegulationHelper();
+		}
+
+		return self::us_tools_available( $helper ) ? $helper->getUsSaleVariant() : '';
+	}
+
+	/**
+	 * Whether the opt-out section (sale, sharing or targeted advertising) is on.
+	 *
+	 * @param MyAgilePrivacyRegulationHelper|null $helper
+	 * @return bool
+	 */
+	public static function ccpa_optout_on( $helper = null )
+	{
+		return ( '' !== self::us_optout_variant( $helper ) );
+	}
+
+	/**
+	 * Whether the opt-out section without California covers targeted advertising only.
+	 *
+	 * @param MyAgilePrivacyRegulationHelper|null $helper
+	 * @return bool
+	 */
+	public static function us_optout_ads_only( $helper = null )
+	{
+		if( !is_object( $helper ) )
+		{
+			$helper = new MyAgilePrivacyRegulationHelper();
+		}
+
+		return ( 'n' === self::us_optout_variant( $helper ) && $helper->isUsAdsOnly() );
+	}
+
+	/**
+	 * Wording of the browser signal mark: 'detected' when the site declares no sale, sharing or targeted advertising, otherwise 'honored'.
+	 *
+	 * @param MyAgilePrivacyRegulationHelper|null $helper
+	 * @return string
+	 */
+	public static function gpc_mark_variant( $helper = null )
+	{
+		if( !is_object( $helper ) )
+		{
+			$helper = new MyAgilePrivacyRegulationHelper();
+		}
+
+		return $helper->isGpcNoSaleDeclared() ? 'detected' : 'honored';
+	}
+
+	/**
+	 * The given color when it reaches 3:1 against white, otherwise #444444.
+	 *
+	 * @param mixed $color
+	 * @return string
+	 */
+	public static function gpc_mark_accent( $color )
+	{
+		if( !is_string( $color ) || !preg_match( '/^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/D', trim( $color ), $m ) )
+		{
+			return '#444444';
+		}
+
+		$hex = ( 3 === strlen( $m[1] ) ) ? $m[1][0].$m[1][0].$m[1][1].$m[1][1].$m[1][2].$m[1][2] : $m[1];
+		$lum = 0;
+
+		foreach( array( 0 => 0.2126, 2 => 0.7152, 4 => 0.0722 ) as $at => $weight )
+		{
+			$c = hexdec( substr( $hex, $at, 2 ) ) / 255;
+			$lum += $weight * ( ( $c <= 0.03928 ) ? $c / 12.92 : pow( ( $c + 0.055 ) / 1.055, 2.4 ) );
+		}
+
+		return ( 1.05 / ( $lum + 0.05 ) >= 3 ) ? '#'.strtolower( $hex ) : '#444444';
+	}
+
+	/**
+	 * Whether the tools for the request to limit are on.
+	 *
+	 * @param MyAgilePrivacyRegulationHelper|null $helper
+	 * @return bool
+	 */
+	public static function ccpa_limit_on( $helper = null )
+	{
+		if( !is_object( $helper ) )
+		{
+			$helper = new MyAgilePrivacyRegulationHelper();
+		}
+
+		return ( $helper->isUsLimitDeclared() && !$helper->isCcpaLimitPending() && self::us_tools_available( $helper ) );
+	}
+
+	/**
+	 * How precise geolocation of the advertising partners is offered: 'separate', 'off' or ''.
+	 *
+	 * @param MyAgilePrivacyRegulationHelper|null $helper
+	 * @return string
+	 */
+	public static function iab_sf1_mode( $helper = null )
+	{
+		if( !is_object( $helper ) )
+		{
+			$helper = new MyAgilePrivacyRegulationHelper();
+		}
+
+		$rconfig  = self::get_rconfig();
+		$settings = self::get_settings();
+
+		if( !( is_array( $rconfig ) && isset( $rconfig['allow_iab'] ) && self::looseEqualsPhp8( $rconfig['allow_iab'], 1 ) &&
+			is_array( $settings ) && !empty( $settings['enable_iab_tcf'] ) ) )
+		{
+			return '';
+		}
+
+		$mode = $helper->usSensitiveMode();
+
+		if( 'ban' === $mode || $helper->usGeoBan() )
+		{
+			return 'off';
+		}
+
+		if( 'consent' === $mode )
+		{
+			return 'separate';
+		}
+
+		return '';
+	}
+
+	/**
+	 * Whether the opt-out tools also serve the other selected US states.
+	 *
+	 * @param MyAgilePrivacyRegulationHelper|null $helper
+	 * @return bool
+	 */
+	public static function ccpa_other_states_on( $helper = null )
+	{
+		if( !is_object( $helper ) )
+		{
+			$helper = new MyAgilePrivacyRegulationHelper();
+		}
+
+		return ( $helper->isOtherUsSelected() && ( $helper->isUsOtherStatesOptout() || self::us_profiling_on( $helper ) ) && 'ca' === self::us_optout_variant( $helper ) );
+	}
+
+	/**
+	 * Whether the "Your Privacy Choices" link is on: no California opt-out link, and an opt-out or profiling section.
+	 *
+	 * @param MyAgilePrivacyRegulationHelper|null $helper
+	 * @return bool
+	 */
+	public static function us_choices_on( $helper = null )
+	{
+		if( !is_object( $helper ) )
+		{
+			$helper = new MyAgilePrivacyRegulationHelper();
+		}
+
+		$variant = self::us_optout_variant( $helper );
+
+		return ( 'n' === $variant || ( '' === $variant && self::us_profiling_on( $helper ) ) );
+	}
+
+	/**
+	 * Whether the tools for the request to opt out of profiling are on.
+	 *
+	 * @param MyAgilePrivacyRegulationHelper|null $helper
+	 * @return bool
+	 */
+	public static function us_profiling_on( $helper = null )
+	{
+		if( !is_object( $helper ) )
+		{
+			$helper = new MyAgilePrivacyRegulationHelper();
+		}
+
+		$answers = $helper->getUsAnswers();
+
+		return ( 'yes' === $answers['us_profiling'] &&
+			$helper->isUsProfilingDeclared() &&
+			self::us_tools_available( $helper ) &&
+			function_exists( 'map_call_advanced_optout_profiling_available' ) &&
+			map_call_advanced_optout_profiling_available() );
+	}
+
+	/**
+	 * Whether any of the US privacy request tools is on, that is whether the tab is shown.
+	 *
+	 * @param MyAgilePrivacyRegulationHelper|null $helper
+	 * @return bool
+	 */
+	public static function us_tools_on( $helper = null )
+	{
+		if( !is_object( $helper ) )
+		{
+			$helper = new MyAgilePrivacyRegulationHelper();
+		}
+
+		return ( self::ccpa_optout_on( $helper ) || self::ccpa_limit_on( $helper ) || self::us_profiling_on( $helper ) );
+	}
+
+	/**
+	 * Whether the opt-out archive records the banner rejections and signals kept as opt-outs.
+	 *
+	 * @param MyAgilePrivacyRegulationHelper|null $helper
+	 * @return bool
+	 */
+	public static function us_refusal_archive_on( $helper = null )
+	{
+		if( !is_object( $helper ) )
+		{
+			$helper = new MyAgilePrivacyRegulationHelper();
+		}
+
+		return ( ( $helper->usNoProactive() || $helper->usKeepRefusal() ) &&
+			function_exists( 'map_call_advanced_refusal_archive_available' ) &&
+			map_call_advanced_refusal_archive_available() );
+	}
+
+	/**
+	 * Personal Data Policy URL in the current language, null when there is none.
+	 *
+	 * @return string|null
+	 */
+	public static function get_personal_data_policy_url()
+	{
+		$s = self::get_settings();
+
+		$is_url = !empty( $s['is_personal_data_policy_url'] );
+		$url    = ( isset( $s['personal_data_policy_url'] ) && is_string( $s['personal_data_policy_url'] ) ) ? $s['personal_data_policy_url'] : '';
+		$page   = ( isset( $s['personal_data_policy_page'] ) && is_scalar( $s['personal_data_policy_page'] ) ) ? $s['personal_data_policy_page'] : 0;
+
+		if( $is_url )
+		{
+			return ( '' !== $url ) ? $url : null;
+		}
+
+		if( !$page )
+		{
+			return null;
+		}
+
+		$langs = self::getCurrentAndSupportedLanguages();
+
+		if( !empty( $langs['is_wpml_enabled'] ) && function_exists( 'icl_object_id' ) )
+		{
+			return self::get_published_page_url( icl_object_id( $page, 'page', true ) );
+		}
+
+		if( !empty( $langs['is_polylang_enabled'] ) && function_exists( 'pll_get_post' ) )
+		{
+			return self::get_published_page_url( pll_get_post( $page ) );
+		}
+
+		return self::get_published_page_url( $page );
+	}
+
+	/**
+	 * Where the opt-out links lead: 'page' (published policy page), 'external' (policy URL) or 'tab'.
+	 *
+	 * @return string
+	 */
+	public static function get_ccpa_policy_target()
+	{
+		$url = self::get_personal_data_policy_url();
+
+		if( !is_string( $url ) || '' === $url )
+		{
+			return 'tab';
+		}
+
+		$s = self::get_settings();
+
+		return !empty( $s['is_personal_data_policy_url'] ) ? 'external' : 'page';
+	}
+
+	/**
+	 * href of the opt-out links: policy page section, external policy URL or settings tab.
+	 *
+	 * @return string
+	 */
+	public static function get_ccpa_optout_href( $kind = 'sale' )
+	{
+		return self::ccpa_anchor_href( self::ccpa_link_anchor( $kind ) );
+	}
+
+	/**
+	 * href of an opt-out link leading to the given anchor of the published policy page.
+	 *
+	 * @param string $anchor
+	 * @return string
+	 */
+	public static function ccpa_anchor_href( $anchor )
+	{
+		$target = self::get_ccpa_policy_target();
+
+		if( 'tab' === $target )
+		{
+			return '#' . self::MAP_CCPA_TAB_ID;
+		}
+
+		$url = self::get_personal_data_policy_url();
+
+		return ( 'page' === $target ) ? $url . '#' . $anchor : $url;
+	}
+
+	/**
+	 * Section of the tab that the links of the other US states lead to: 'sale' or 'profiling'.
+	 *
+	 * @param MyAgilePrivacyRegulationHelper|null $helper
+	 * @return string
+	 */
+	public static function us_link_section( $helper = null )
+	{
+		if( !is_object( $helper ) )
+		{
+			$helper = new MyAgilePrivacyRegulationHelper();
+		}
+
+		return ( self::ccpa_optout_on( $helper ) && $helper->isUsOtherStatesOptout() ) ? 'sale' : 'profiling';
+	}
+
+	/**
+	 * Anchor of the Personal Data Policy an opt-out link leads to: 'sale', 'limit', 'other_states' or 'choices'.
+	 *
+	 * @param string $kind
+	 * @return string
+	 */
+	public static function ccpa_link_anchor( $kind )
+	{
+		if( 'limit' === $kind )
+		{
+			return self::MAP_CCPA_LIMIT_ANCHOR_ID;
+		}
+
+		if( 'other_states' === $kind || 'choices' === $kind )
+		{
+			if( 'profiling' === self::us_link_section() )
+			{
+				return self::MAP_US_PROFILING_ANCHOR_ID;
+			}
+
+			return ( 'choices' === $kind ) ? self::MAP_US_OPTOUT_ANCHOR_ID : self::MAP_CCPA_ANCHOR_ID;
+		}
+
+		return ( 'n' === self::us_optout_variant() ) ? self::MAP_US_OPTOUT_ANCHOR_ID : self::MAP_CCPA_ANCHOR_ID;
+	}
+
+	/**
+	 * Text of an opt-out link in the current language: 'sale', 'limit', 'other_states' or 'choices'.
+	 *
+	 * @param string $kind
+	 * @return string
+	 */
+	public static function ccpa_link_text( $kind )
+	{
+		$keys = array(
+			'sale'         => array( 'ccpa_dns_link_text', 'Do Not Sell or Share My Personal Information' ),
+			'limit'        => array( 'ccpa_limit_link_text', 'Limit the Use of My Sensitive Personal Information' ),
+			'other_states' => array( 'link_other_states', 'Other U.S. State Privacy Choices' ),
+			'choices'      => array( 'link_choices', 'Your Privacy Choices' ),
+		);
+
+		list( $key, $fallback ) = isset( $keys[ $kind ] ) ? $keys[ $kind ] : $keys['sale'];
+
+		$texts = MyAgilePrivacyLangHelper::getDefaultText();
+		$lang  = self::getCurrentLang4Char();
+
+		foreach( array( $lang, 'en_US' ) as $code )
+		{
+			if( isset( $texts[ $code ][ $key ] ) && is_string( $texts[ $code ][ $key ] ) && '' !== trim( $texts[ $code ][ $key ] ) )
+			{
+				return $texts[ $code ][ $key ];
+			}
+		}
+
+		return $fallback;
+	}
+
+	/**
+	 * Opt-out link, '' when the tools are off: 'sale', 'limit', 'other_states' or 'choices'.
+	 *
+	 * @param string $kind
+	 * @return string
+	 */
+	public static function render_ccpa_link( $kind )
+	{
+		if( 'limit' === $kind )
+		{
+			$on    = self::ccpa_limit_on();
+			$class = 'map-limit-use';
+		}
+		elseif( 'other_states' === $kind )
+		{
+			$on    = self::ccpa_other_states_on();
+			$class = 'map-do-not-sell map-other-states';
+		}
+		elseif( 'choices' === $kind )
+		{
+			$on    = self::us_choices_on();
+			$class = 'map-do-not-sell map-us-choices';
+		}
+		else
+		{
+			$kind  = 'sale';
+			$on    = ( 'ca' === self::us_optout_variant() );
+			$class = 'map-do-not-sell';
+		}
+
+		if( !$on )
+		{
+			return '';
+		}
+
+		return '<a href="' . esc_url( self::get_ccpa_optout_href( $kind ) ) . '" class="' . esc_attr( $class ) . '">' . esc_html( self::ccpa_link_text( $kind ) ) . '</a>';
+	}
+
+	/**
+	 * Keeps out of the page caches a page that shows the outcome of the form without scripts.
+	 */
+	public static function ccpa_return_nocache()
+	{
+		if( !defined( 'DONOTCACHEPAGE' ) )
+		{
+			define( 'DONOTCACHEPAGE', true );
+		}
+
+		do_action( 'litespeed_control_set_nocache', 'My Agile Privacy: privacy request outcome' );
+
+		if( !headers_sent() && function_exists( 'nocache_headers' ) )
+		{
+			nocache_headers();
+		}
+	}
+
+	/**
+	 * Outcome of the form without scripts carried by the return URL, checked against the cookies of the request.
+	 *
+	 * @return string '' | 'honored' | 'limit_received' | 'profiling_received' | 'error'
+	 */
+	public static function ccpa_return_status()
+	{
+		$status = ( isset( $_GET['map_ccpa'] ) && is_string( $_GET['map_ccpa'] ) ) ? $_GET['map_ccpa'] : '';
+
+		if( isset( $_GET['map_ccpa'] ) )
+		{
+			self::ccpa_return_nocache();
+		}
+
+		if( 'error' === $status )
+		{
+			return 'error';
+		}
+
+		if( !in_array( $status, array( 'honored', 'limit_received', 'profiling_received' ), true ) || !function_exists( 'map_optout_cookie_state' ) )
+		{
+			return '';
+		}
+
+		$state = map_optout_cookie_state();
+
+		if( 'honored' === $status )
+		{
+			return $state['optout'] ? 'honored' : '';
+		}
+
+		if( 'profiling_received' === $status )
+		{
+			return ( isset( $state['prof'] ) && $state['prof'] ) ? 'profiling_received' : '';
+		}
+
+		return $state['limit'] ? 'limit_received' : '';
+	}
+
+	/**
+	 * Buttons of the Personal Data Policy, '' when the tools of the sections are off.
+	 *
+	 * @param array|null $sections 'sale', 'limit', 'profiling'; null for all
+	 * @param bool $show_error whether this block shows the error outcome
+	 * @param string $anchor anchor the forms of this block return to, '' for the default one
+	 * @param string $error_anchor anchor of the block that shows the error, '' for the default one
+	 * @return string
+	 */
+	public static function render_ccpa_policy_buttons( $sections = null, $show_error = true, $anchor = '', $error_anchor = '' )
+	{
+		$helper = new MyAgilePrivacyRegulationHelper();
+
+		if( !is_array( $sections ) )
+		{
+			$sections = array( 'sale', 'limit', 'profiling' );
+		}
+
+		$off = array();
+
+		if( !self::ccpa_optout_on( $helper ) )
+		{
+			$off[] = 'sale';
+		}
+
+		if( !self::ccpa_limit_on( $helper ) )
+		{
+			$off[] = 'limit';
+		}
+
+		if( !self::us_profiling_on( $helper ) )
+		{
+			$off[] = 'profiling';
+		}
+
+		$sections  = array_values( array_diff( $sections, $off ) );
+		$profiling = in_array( 'profiling', $sections, true );
+
+		if( empty( $sections ) || !function_exists( 'map_call_advanced_render_ccpa_policy_buttons' ) )
+		{
+			return '';
+		}
+
+		$policy_url = self::get_personal_data_policy_url();
+
+		$html = map_call_advanced_render_ccpa_policy_buttons( array(
+			'status'     => self::ccpa_return_status(),
+			'limit'      => in_array( 'limit', $sections, true ),
+			'profiling'  => $profiling,
+			'sections'   => $sections,
+			'error'      => ( false !== $show_error ),
+			'lang'       => self::getCurrentLang4Char(),
+			'policy_url' => is_string( $policy_url ) ? $policy_url : '',
+			'anchor'     => is_string( $anchor ) ? $anchor : '',
+			'error_anchor' => is_string( $error_anchor ) ? $error_anchor : '',
+		) );
+
+		if( !is_string( $html ) || '' === $html )
+		{
+			return '';
+		}
+
+		return '<div class="map-ccpa-accent" style="'.esc_attr( self::ccpa_accent_style() ).'">'.wp_kses( $html, self::ccpa_policy_buttons_allowed_html(), self::allowed_protocols() ).'</div>';
+	}
+
+	/**
+	 * CSS variables with the colors and the corners of the Accept button, for the privacy request buttons.
+	 *
+	 * @param array|null $settings
+	 * @return string
+	 */
+	public static function ccpa_accent_style( $settings = null )
+	{
+		if( !is_array( $settings ) )
+		{
+			$settings = self::get_settings();
+		}
+
+		$vars   = array();
+		$colors = array();
+
+		foreach( array( 'button_accept_button_color' => '--map-accept-bg', 'button_accept_link_color' => '--map-accept-fg' ) as $key => $var )
+		{
+			if( isset( $settings[ $key ] ) && is_string( $settings[ $key ] ) && preg_match( '/^#(?:[0-9a-fA-F]{3,4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/D', trim( $settings[ $key ] ) ) )
+			{
+				$colors[] = $var.':'.trim( $settings[ $key ] );
+			}
+		}
+
+		// background and text go together, or neither
+		if( count( $colors ) === 2 )
+		{
+			$vars = $colors;
+		}
+
+		if( isset( $settings['elements_border_radius'] ) && is_scalar( $settings['elements_border_radius'] ) )
+		{
+			$vars[] = '--map-accept-radius:'.max( 0, min( 99, self::intvalPhp8( $settings['elements_border_radius'] ) ) ).'px';
+		}
+
+		return implode( ';', $vars );
+	}
+
+	/**
+	 * HTML allowed in the opt-out buttons of the Personal Data Policy.
+	 *
+	 * @return array
+	 */
+	public static function ccpa_policy_buttons_allowed_html()
+	{
+		$common = array(
+			'id'               => true,
+			'class'            => true,
+			'role'             => true,
+			'hidden'           => true,
+			'lang'             => true,
+			'aria-label'       => true,
+			'aria-labelledby'  => true,
+			'aria-describedby' => true,
+			'aria-live'        => true,
+			'aria-atomic'      => true,
+			'aria-hidden'      => true,
+			'data-nosnippet'   => true,
+		);
+
+		$allowed = array();
+
+		foreach( array( 'div', 'p', 'span', 'strong', 'em', 'br', 'form', 'button', 'input', 'a' ) as $tag )
+		{
+			$allowed[ $tag ] = $common;
+		}
+
+		$allowed['form']['action'] = true;
+		$allowed['form']['method'] = true;
+
+		$allowed['button']['type']     = true;
+		$allowed['button']['name']     = true;
+		$allowed['button']['value']    = true;
+		$allowed['button']['disabled'] = true;
+
+		$allowed['input']['type']  = true;
+		$allowed['input']['name']  = true;
+		$allowed['input']['value'] = true;
+
+		$allowed['a']['href'] = true;
+
+		return $allowed;
+	}
+
+	/**
+	 * Choice cookies of a refusal for a request made without scripts: name => value, null deletes.
+	 *
+	 * @return array( 'max_age' => int, 'cookies' => array )
+	 */
+	public static function refusal_cookies()
+	{
+		$s = self::get_settings();
+
+		$reset   = MAP_Consent_State::gen_of_settings( self::get_option( MAP_PLUGIN_SETTINGS_FIELD, array() ) );
+		$postfix = ( '' !== $reset ) ? '_' . $reset : '';
+
+		$cookies = array(
+			'map_accepted_all_cookie_policy' . $postfix       => '-1',
+			'map_accepted_something_cookie_policy' . $postfix => '-1',
+			'map_implicit_consent' . $postfix                 => null,
+		);
+
+		$query = new WP_Query( array(
+			'posts_per_page'         => -1,
+			'post_type'              => MAP_POST_TYPE_COOKIES,
+			'post_status'            => array( 'publish' ),
+			'no_found_rows'          => true,
+			'update_post_term_cache' => false,
+		) );
+
+		$custom_keys = self::custom_service_keys();
+
+		foreach( $query->get_posts() as $p )
+		{
+			if( !is_object( $p ) || get_post_type( $p->ID ) !== MAP_POST_TYPE_COOKIES || get_post_status( $p->ID ) !== 'publish' )
+			{
+				continue;
+			}
+
+			// same keys of custom entries as the second layer
+			if( metadata_exists( 'post', $p->ID, '_map_remote_id' ) )
+			{
+				$remote_id = get_post_meta( $p->ID, '_map_remote_id', true );
+			}
+			else
+			{
+				$remote_id = isset( $custom_keys[ $p->ID ] ) ? $custom_keys[ $p->ID ] : '_c0' . $p->ID;
+			}
+
+			if( !is_scalar( $remote_id ) )
+			{
+				continue;
+			}
+
+			$api_key   = get_post_meta( $p->ID, '_map_api_key', true );
+			$necessary = get_post_meta( $p->ID, '_map_is_necessary', true );
+
+			if( !is_string( $api_key ) || '' === $api_key )
+			{
+				continue;
+			}
+
+			if( in_array( $api_key, array( 'google_analytics', 'my_agile_pixel_ga' ), true ) &&
+				isset( $s['cmode_v2_implementation_type'] ) && 'native' === $s['cmode_v2_implementation_type'] &&
+				!empty( $s['cmode_v2_forced_off_ga4_advanced'] ) )
+			{
+				$necessary = 'not-necessary';
+			}
+
+			if( in_array( $api_key, array( 'youtube', 'vimeo' ), true ) &&
+				isset( $s['video_privacy_mode'] ) && 'block' === $s['video_privacy_mode'] )
+			{
+				$necessary = 'not-necessary';
+			}
+
+			if( 'necessary' === $necessary )
+			{
+				continue;
+			}
+
+			$name = 'map_cookie_' . $remote_id . $postfix;
+
+			if( preg_match( '/^[A-Za-z0-9_-]{1,128}$/D', $name ) )
+			{
+				$cookies[ $name ] = '-1';
+			}
+		}
+
+		return array(
+			'max_age' => 180 * 86400,
+			'cookies' => self::refusal_dates( $cookies, $reset, $postfix, $s ),
+		);
+	}
+
+	/**
+	 * Data categories map from the sync answer, rebuilt; null when unusable
+	 * @param mixed $raw
+	 * @param array $discarded entries and names left out, for the log
+	 * @return array|null
+	 */
+	public static function sanitize_data_categories_map( $raw, &$discarded = null )
+	{
+		$discarded = array();
+
+		if( !is_array( $raw ) )
+		{
+			return null;
+		}
+
+		$out = array();
+
+		foreach( $raw as $raw_key => $entry )
+		{
+			$key = is_int( $raw_key ) ? (string) $raw_key : $raw_key;
+			$raw_names = ( is_array( $entry ) && isset( $entry['names'] ) ) ? $entry['names'] : array();
+
+			if( !is_string( $key ) || !preg_match( '/^[a-z0-9_]{1,64}$/D', $key ) || !is_array( $entry ) || !is_array( $raw_names ) )
+			{
+				$discarded[] = 'entry ' . ( is_string( $key ) ? self::data_categories_log_cut( $key ) : gettype( $key ) ) . ': ' . gettype( $entry );
+				continue;
+			}
+
+			$names = array();
+
+			foreach( $raw_names as $lang => $name )
+			{
+				if( is_string( $lang ) && preg_match( '/^[a-z]{2}$/D', $lang ) &&
+					is_string( $name ) && '' !== trim( $name ) && strlen( $name ) <= 1000 && preg_match( '//u', $name ) )
+				{
+					$names[ $lang ] = $name;
+				}
+				else
+				{
+					$discarded[] = $key . '/' . ( is_scalar( $lang ) ? self::data_categories_log_cut( (string) $lang ) : gettype( $lang ) ) . ': ' . ( is_scalar( $name ) ? self::data_categories_log_cut( (string) $name ) : gettype( $name ) );
+				}
+			}
+
+			$out[ $key ] = array(
+				'sensitive'	=>	empty( $entry['sensitive'] ) ? 0 : 1,
+				'order'		=>	( isset( $entry['order'] ) && self::isNumericPhp8( $entry['order'] ) ) ? self::intvalPhp8( $entry['order'] ) : 0,
+				'names'		=>	$names,
+			);
+		}
+
+		if( count( $out ) > 64 )
+		{
+			return null;
+		}
+
+		$json = json_encode( $out, JSON_UNESCAPED_UNICODE );
+
+		if( !is_string( $json ) || strlen( $json ) > 131072 )
+		{
+			return null;
+		}
+
+		return $out;
+	}
+
+	/**
+	 * First 100 characters of a value for the log, without splitting a UTF-8 sequence
+	 * @param string $value
+	 * @return string
+	 */
+	private static function data_categories_log_cut( $value )
+	{
+		if( function_exists( 'mb_substr' ) )
+		{
+			return (string) mb_substr( $value, 0, 100, 'UTF-8' );
+		}
+
+		if( preg_match( '/^.{0,100}/su', $value, $m ) )
+		{
+			return $m[0];
+		}
+
+		return (string) substr( $value, 0, 100 );
+	}
+
+	/**
+	 * Data category keys of one service, deduplicated in their order; null when any entry is invalid
+	 * @param mixed $raw
+	 * @return array|null
+	 */
+	public static function sanitize_service_data_categories( $raw )
+	{
+		if( !is_array( $raw ) )
+		{
+			return null;
+		}
+
+		if( empty( $raw ) )
+		{
+			return array();
+		}
+
+		$count = count( $raw );
+
+		if( $count > 64 || array_keys( $raw ) !== range( 0, $count - 1 ) )
+		{
+			return null;
+		}
+
+		$out = array();
+
+		foreach( $raw as $value )
+		{
+			if( !is_string( $value ) || !preg_match( '/^[a-z0-9_]{1,64}$/D', $value ) )
+			{
+				return null;
+			}
+
+			$out[] = $value;
+		}
+
+		return array_values( array_unique( $out ) );
+	}
+
+	//f for the active WPML languages a visitor sees, whatever the request (code => entry with its code)
+	public static function wpml_visible_languages()
+	{
+		global $sitepress;
+
+		if( !is_object( $sitepress ) || !method_exists( $sitepress, 'get_active_languages' ) )
+		{
+			return array();
+		}
+
+		$active = $sitepress->get_active_languages();
+		$hidden = self::wpml_hidden_languages();
+		$visible = array();
+
+		if( !is_array( $active ) )
+		{
+			return $visible;
+		}
+
+		foreach( $active as $k => $v )
+		{
+			$code = ( is_array( $v ) && isset( $v['code'] ) && is_string( $v['code'] ) ) ? $v['code'] : $k;
+
+			if( !is_string( $code ) || $code === '' || in_array( $code, $hidden, true ) )
+			{
+				continue;
+			}
+
+			$entry = is_array( $v ) ? $v : array();
+			$entry['code'] = $code;
+			$visible[ $code ] = $entry;
+		}
+
+		return $visible;
+	}
+
+	//f for the full WPML language entries, with the active languages as fallback (hidden ones left out)
+	public static function wpml_language_entries( $visible )
+	{
+		$entries = apply_filters( 'wpml_active_languages', null, array( 'skip_missing' => 0 ) );
+
+		if( !is_array( $entries ) || empty( $entries ) )
+		{
+			$entries = is_array( $visible ) ? $visible : array();
+		}
+
+		$hidden = self::wpml_hidden_languages();
+		$list = array();
+
+		foreach( $entries as $k => $v )
+		{
+			$code = $k;
+
+			if( is_array( $v ) && isset( $v['code'] ) && is_string( $v['code'] ) )
+			{
+				$code = $v['code'];
+			}
+			elseif( is_array( $v ) && isset( $v['language_code'] ) && is_string( $v['language_code'] ) )
+			{
+				$code = $v['language_code'];
+			}
+
+			if( !is_array( $v ) || ( is_string( $code ) && in_array( $code, $hidden, true ) ) )
+			{
+				continue;
+			}
+
+			$list[ $k ] = $v;
+		}
+
+		return $list;
+	}
+
+	//f for the state of the language check of the sync: 0 passed, 1 list empty or without the default language, 2 default language not determined
+	public static function multilang_guard_state( $langs )
+	{
+		if( !is_array( $langs ) )
+		{
+			return 0;
+		}
+
+		if( !empty( $langs['prevent_actions'] ) )
+		{
+			return 2;
+		}
+
+		if( empty( $langs['with_multilang'] ) )
+		{
+			return 0;
+		}
+
+		$default = ( isset( $langs['multilang_default_lang'] ) && is_string( $langs['multilang_default_lang'] ) ) ? $langs['multilang_default_lang'] : '';
+		$codes = array();
+
+		if( isset( $langs['language_list_codes'] ) && is_array( $langs['language_list_codes'] ) )
+		{
+			foreach( $langs['language_list_codes'] as $code )
+			{
+				if( is_string( $code ) && $code !== '' )
+				{
+					$codes[] = self::resolveMultilangCode( $code );
+				}
+			}
+		}
+
+		return ( empty( $codes ) || $default === '' || !in_array( $default, $codes, true ) ) ? 1 : 0;
+	}
+
+	//f for the number of active languages of the multilingual plugin, read without the current request (0 without one)
+	public static function multilang_active_count( $langs )
+	{
+		global $sitepress;
+
+		if( function_exists( 'icl_object_id' ) && $sitepress )
+		{
+			$codes = array();
+
+			foreach( self::wpml_visible_languages() as $code => $v )
+			{
+				$codes[] = self::resolveMultilangCode( $code, self::wpml_language_locale( $code ) );
+			}
+
+			return count( array_unique( $codes ) );
+		}
+
+		return ( is_array( $langs ) && isset( $langs['language_list_codes'] ) && is_array( $langs['language_list_codes'] ) ) ? count( $langs['language_list_codes'] ) : 0;
+	}
+
+	//f for writing, once, the time from which the stored refusals are written by this version
+	public static function us_refusal_adopt_mark()
+	{
+		if( false === self::get_option( MAP_PLUGIN_US_REFUSAL_ADOPT, false ) )
+		{
+			self::update_option( MAP_PLUGIN_US_REFUSAL_ADOPT, time() );
+		}
+
+		self::us_refusal_adopt_law_mark();
+	}
+
+	//f for that time in seconds, 0 when missing or malformed
+	public static function us_refusal_adopt_before()
+	{
+		$value = self::get_option( MAP_PLUGIN_US_REFUSAL_ADOPT, 0 );
+
+		if( !is_scalar( $value ) || is_bool( $value ) || !self::isNumericPhp8( $value ) )
+		{
+			return 0;
+		}
+
+		$value = self::intvalPhp8( $value );
+
+		return ( $value > 0 ) ? $value : 0;
+	}
+
+	//f for writing, once, how the refusals stored before this version are adopted; true only when this request wrote it
+	public static function us_refusal_adopt_law_mark()
+	{
+		global $wpdb;
+
+		if( !defined( 'MAP_PLUGIN_US_REFUSAL_ADOPT_LAW' ) || !class_exists( 'MyAgilePrivacyRegulationHelper' ) )
+		{
+			return false;
+		}
+
+		try
+		{
+			// the alternative reader caches the default of an earlier call as if it were stored
+			wp_cache_delete( MAP_PLUGIN_US_REFUSAL_ADOPT_LAW, 'options' );
+
+			if( false !== self::us_refusal_adopt_law() )
+			{
+				return false;
+			}
+
+			$helper = new MyAgilePrivacyRegulationHelper();
+			$value = ( $helper->usKeepRefusal() || $helper->usNoProactive() ) ? 'law' : 'none';
+
+			// never overwrites a value written meanwhile
+			$affected = $wpdb->query( $wpdb->prepare(
+				"INSERT IGNORE INTO {$wpdb->options} ( option_name, option_value, autoload ) VALUES ( %s, %s, 'yes' )",
+				MAP_PLUGIN_US_REFUSAL_ADOPT_LAW,
+				$value
+			) );
+
+			self::drop_option_cache( MAP_PLUGIN_US_REFUSAL_ADOPT_LAW );
+
+			return ( 1 === $affected );
+		}
+		catch( Exception $e )
+		{
+			return false;
+		}
+		catch( Error $e )
+		{
+			return false;
+		}
+	}
+
+	//f for that record: 'law', 'none', or false when missing or malformed
+	public static function us_refusal_adopt_law()
+	{
+		if( !defined( 'MAP_PLUGIN_US_REFUSAL_ADOPT_LAW' ) )
+		{
+			return false;
+		}
+
+		$value = self::get_option( MAP_PLUGIN_US_REFUSAL_ADOPT_LAW, false );
+
+		return ( is_string( $value ) && ( 'law' === $value || 'none' === $value ) ) ? $value : false;
+	}
+
+	//f for whether the refusals stored before this version are adopted as requests
+	public static function us_refusal_adopt_request()
+	{
+		return ( 'law' === self::us_refusal_adopt_law() );
+	}
+
+	/**
+	 * Recounts the IAB vendors when their data files change.
+	 */
+	public static function refresh_iab_vendor_count( $rconfig, $the_settings )
+	{
+		if( !is_array( $rconfig ) ||
+			!isset( $rconfig['allow_iab'] ) ||
+			!self::looseEqualsPhp8( $rconfig['allow_iab'], 1 ) ||
+			!is_array( $the_settings ) ||
+			empty( $the_settings['enable_iab_tcf'] ) ||
+			!class_exists( 'MAP_Iab_Vendor_Count' ) )
+		{
+			return false;
+		}
+
+		try
+		{
+			return self::refresh_iab_vendor_count_files();
+		}
+		catch( Exception $e )
+		{
+			if( defined( 'MAP_DEBUGGER' ) && MAP_DEBUGGER ) self::write_log( $e->getMessage() );
+		}
+		catch( Error $e )
+		{
+			if( defined( 'MAP_DEBUGGER' ) && MAP_DEBUGGER ) self::write_log( $e->getMessage() );
+		}
+
+		return false;
+	}
+
+	/**
+	 * Counts the IAB data files of the cache when their fingerprint is new.
+	 */
+	private static function refresh_iab_vendor_count_files()
+	{
+		$directory = MAP_DEV_MODE ? plugin_dir_path( MAP_PLUGIN_FILENAME ) . 'dev/MyAgilePrivacyIabTCF/' : self::get_base_directory_for_cache();
+
+		if( !is_string( $directory ) || '' === $directory )
+		{
+			return false;
+		}
+
+		$vendor_list_file = $directory . 'vendor-list.json';
+		$google_file = $directory . 'googleVendors.json';
+
+		$signature = MAP_Iab_Vendor_Count::signature( $vendor_list_file, $google_file );
+
+		if( false === $signature )
+		{
+			return false;
+		}
+
+		$stored = self::get_option( MAP_PLUGIN_IAB_VENDOR_COUNT, null );
+
+		if( !is_array( $stored ) )
+		{
+			$stored = array();
+		}
+
+		if( isset( $stored['seen'] ) && $stored['seen'] === $signature )
+		{
+			// the files still give the stored number
+			if( isset( $stored['sig'] ) && $stored['sig'] === $signature &&
+				!( isset( $stored['at'] ) && is_int( $stored['at'] ) && time() - $stored['at'] < MAP_Iab_Vendor_Count::MAP_CONFIRM_EVERY ) )
+			{
+				$stored['at'] = time();
+				self::update_option( MAP_PLUGIN_IAB_VENDOR_COUNT, $stored );
+			}
+
+			return false;
+		}
+
+		if( !MAP_Iab_Vendor_Count::memory_allows( $vendor_list_file, $google_file ) )
+		{
+			return false;
+		}
+
+		// noted before decoding, so a fatal error there is not repeated at every sync
+		$noted = $stored;
+		$noted['seen'] = $signature;
+		self::update_option( MAP_PLUGIN_IAB_VENDOR_COUNT, $noted );
+
+		$read = MAP_Iab_Vendor_Count::read_files( $vendor_list_file, $google_file );
+		$result = is_array( $read ) ? MAP_Iab_Vendor_Count::count_json( $read[0], $read[1] ) : $read;
+
+		// bytes other than the noted ones were a file being replaced: tried again at the next sync
+		if( 'invalid' === $result && MAP_Iab_Vendor_Count::signature_of( $read[0], $read[1] ) === $signature )
+		{
+			return false;
+		}
+
+		if( !is_array( $result ) )
+		{
+			self::update_option( MAP_PLUGIN_IAB_VENDOR_COUNT, $stored );
+			return false;
+		}
+
+		$result['sig'] = $signature;
+		$result['seen'] = $signature;
+		$result['at'] = time();
+
+		self::update_option( MAP_PLUGIN_IAB_VENDOR_COUNT, $result );
+
+		return true;
+	}
+
+	/**
+	 * Number of IAB partners shown in the first layer.
+	 */
+	public static function get_iab_vendor_count( $rconfig )
+	{
+		$fallback = ( defined( 'MAP_IAB_VENDOR_COUNT' ) && MAP_IAB_VENDOR_COUNT ) ? MAP_IAB_VENDOR_COUNT : 0;
+
+		if( is_array( $rconfig ) &&
+			isset( $rconfig['forbid_local_js_caching'] ) &&
+			self::looseEqualsPhp8( $rconfig['forbid_local_js_caching'], 1 ) )
+		{
+			return $fallback;
+		}
+
+		$stored = self::get_option( MAP_PLUGIN_IAB_VENDOR_COUNT, null );
+
+		if( is_array( $stored ) && isset( $stored['n'] ) && is_int( $stored['n'] ) && $stored['n'] >= 1 &&
+			isset( $stored['at'] ) && is_int( $stored['at'] ) && class_exists( 'MAP_Iab_Vendor_Count' ) &&
+			time() - $stored['at'] < MAP_Iab_Vendor_Count::MAP_VALID_FOR )
+		{
+			return (string) $stored['n'];
+		}
+
+		return $fallback;
+	}
+
+	/**
+	 * Language prefix of the product site for a locale: it, fr, de, es, pt-br, otherwise en.
+	 */
+	public static function get_site_language( $locale )
+	{
+		$languages = array(
+			'it' => 'it',
+			'fr' => 'fr',
+			'de' => 'de',
+			'es' => 'es',
+			'pt' => 'pt-br',
+		);
+
+		if( !is_string( $locale ) || !preg_match( '/^([a-z]{2})(?:[_-]|$)/i', $locale, $matches ) )
+		{
+			return 'en';
+		}
+
+		$code = strtolower( $matches[1] );
+
+		return isset( $languages[ $code ] ) ? $languages[ $code ] : 'en';
+	}
+
+	/**
+	 * Help page linked from the license icon, in the site language of the locale.
+	 */
+	public static function get_expired_callback_url( $locale )
+	{
+		$language = self::get_site_language( $locale );
+
+		if( 'it' === $language && defined( 'MAP_EXPIRED_CALLBACK_URL_IT' ) )
+		{
+			return MAP_EXPIRED_CALLBACK_URL_IT;
+		}
+
+		$paths = array(
+			'fr'    => 'fr/helpdesk/pourquoi-cette-icone-sur-mon-site/',
+			'de'    => 'de/helpdesk/symbol-auf-meiner-website/',
+			'es'    => 'es/helpdesk/icono-en-mi-sitio-web/',
+			'pt-br' => 'pt-br/helpdesk/icone-no-meu-site/',
+		);
+
+		if( isset( $paths[ $language ] ) )
+		{
+			return 'https://www.myagileprivacy.com/' . $paths[ $language ];
+		}
+
+		return defined( 'MAP_EXPIRED_CALLBACK_URL_DEFAULT' ) ? MAP_EXPIRED_CALLBACK_URL_DEFAULT : '#';
+	}
+
+	/**
+	 * True once a download of this request found the CDN unreachable.
+	 */
+	public static function cdn_was_unreachable()
+	{
+		return self::$cdn_unreachable;
+	}
+
+	/**
+	 * Keeps the stored geo regime in step with the applied one, and refreshes the caches when it changes.
+	 */
+	public static function track_geo_regime( $after_sync = false )
+	{
+		if( !defined( 'MAP_PLUGIN_GEO_REGIME_SEEN' ) || !class_exists( 'MyAgilePrivacyRegulationHelper' ) )
+		{
+			return false;
+		}
+
+		try
+		{
+			if( $after_sync )
+			{
+				MyAgilePrivacyRegulationHelper::resetNotNecessaryCookiesMemo();
+			}
+
+			$applied = self::geo_regime_state();
+
+			if( !is_string( $applied ) )
+			{
+				return false;
+			}
+
+			$stored = get_option( MAP_PLUGIN_GEO_REGIME_SEEN, false );
+
+			if( is_string( $stored ) && $stored === $applied )
+			{
+				return false;
+			}
+
+			if( false === $stored )
+			{
+				add_option( MAP_PLUGIN_GEO_REGIME_SEEN, $applied, '', 'no' );
+			}
+			else
+			{
+				update_option( MAP_PLUGIN_GEO_REGIME_SEEN, $applied, false );
+			}
+
+			self::flush_json_cache();
+			self::schedule_page_cache_flush();
+
+			return true;
+		}
+		catch( Exception $e )
+		{
+			return false;
+		}
+		catch( Error $e )
+		{
+			return false;
+		}
+	}
+
+	/**
+	 * Regime check of an admin request.
+	 */
+	private static function track_geo_regime_for_user( $decided )
+	{
+		if( true === $decided )
+		{
+			self::track_geo_regime();
+		}
+		elseif( self::map_can_edit() )
+		{
+			add_action( 'current_screen', array( 'MyAgilePrivacy', 'track_geo_regime_on_screen' ) );
+		}
+	}
+
+	/**
+	 * Regime check on the plugin screens and on the core screens that follow plugin changes.
+	 */
+	public static function track_geo_regime_on_screen( $screen )
+	{
+		$ids = array( 'plugins', 'plugins-network', 'update-core', 'update-core-network', 'dashboard' );
+
+		$ours = ( class_exists( 'MyAgilePrivacyAdmin' ) && method_exists( 'MyAgilePrivacyAdmin', 'is_map_screen' ) && MyAgilePrivacyAdmin::is_map_screen() );
+
+		if( $ours || ( is_object( $screen ) && isset( $screen->id ) && in_array( $screen->id, $ids, true ) ) )
+		{
+			self::track_geo_regime();
+		}
+	}
+
+	/**
+	 * Refreshes the caches when a signed-in user deactivates the advanced package.
+	 */
+	public static function track_geo_regime_on_deactivation( $plugin )
+	{
+		if( !is_user_logged_in() || !class_exists( 'MAP_Package_Installer' ) || MAP_Package_Installer::MAP_ADVANCED_BASENAME !== $plugin )
+		{
+			return;
+		}
+
+		self::flush_json_cache();
+		self::schedule_page_cache_flush();
+	}
+
+	/**
+	 * Applied geo regime and the policy classes that follow it, as a string.
+	 */
+	private static function geo_regime_state()
+	{
+		$helper = new MyAgilePrivacyRegulationHelper( self::get_settings() );
+
+		$regime = $helper->getGeoRegime();
+		$optout = array();
+
+		if( isset( $regime['force_optout'] ) && is_array( $regime['force_optout'] ) )
+		{
+			foreach( $regime['force_optout'] as $iso => $flag )
+			{
+				if( !empty( $flag ) )
+				{
+					$optout[] = (string) $iso;
+				}
+			}
+		}
+
+		sort( $optout, SORT_STRING );
+
+		$config = $helper->getTemplateConfig();
+		$classes = array();
+
+		foreach( array( 'map_usa_no_block', 'map_usa_no_block_off', 'map_gpc_honored', 'map_geo_on' ) as $key )
+		{
+			$classes[ $key ] = ( is_array( $config ) && !empty( $config[ $key ] ) );
+		}
+
+		return json_encode( array(
+			'enabled'            => !empty( $regime['enabled'] ),
+			'sede_strong'        => !empty( $regime['sede_strong'] ),
+			'force_optout'       => $optout,
+			'classes'            => $classes,
+			'us_noblock_refusal' => ( true === $helper->usNoBlockRefusalKeep() ),
+		) );
+	}
+
+	/**
+	 * The refusal cookies of refusal_cookies(), with the date of the generation in the single cookie mode.
+	 *
+	 * @param array  $cookies name => value
+	 * @param string $reset   canonical generation, '' when none
+	 * @param string $postfix '_' . $reset, or ''
+	 * @param array  $s       settings
+	 * @return array
+	 */
+	private static function refusal_dates( $cookies, $reset, $postfix, $s )
+	{
+		if( '' === $reset || !MAP_Consent_State::mode_on( $reset ) )
+		{
+			return $cookies;
+		}
+
+		$date = gmdate( 'Y-m-d\TH:i:s', time() ) . '.000Z';
+
+		$cookies[ 'map_last_c_m_date' . $postfix ] = $date;
+
+		if( !self::refusal_shield_on( $s ) )
+		{
+			$cookies[ 'map_form_date' . $postfix ] = $date;
+		}
+
+		return $cookies;
+	}
+
+	/**
+	 * Runtime availability check.
+	 *
+	 * @param array $s settings
+	 * @return bool
+	 */
+	private static function refusal_shield_on( $s )
+	{
+		if( !is_array( $s ) || !isset( $s['pa'] ) || !self::looseEqualsPhp8( $s['pa'], 1 ) || ( isset( $s['scan_mode'] ) && 'turned_off' === $s['scan_mode'] ) )
+		{
+			return false;
+		}
+
+		$runtime = self::get_scan_runtime();
+
+		return !( is_array( $runtime ) && !empty( $runtime['missing_cookie_shield'] ) );
+	}
+
+	/**
+	 * Settings stored by a new installation.
+	 *
+	 * @return array
+	 */
+	public static function initial_settings()
+	{
+		return array( 'video_privacy_mode' => 'block' );
+	}
 }
+
+require_once dirname( __FILE__ ) . '/my-agile-privacy-optout-cookies.php';
+require_once dirname( __FILE__ ) . '/my-agile-privacy-consent-cookie.php';
+require_once dirname( __FILE__ ) . '/my-agile-privacy-consent-state.php';
+require_once dirname( __FILE__ ) . '/my-agile-privacy-iab-vendor-count.php';
+require_once dirname( __FILE__ ) . '/my-agile-privacy-banner-image.php';

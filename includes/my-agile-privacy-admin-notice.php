@@ -5,15 +5,7 @@ if( !defined( 'MAP_PLUGIN_NAME' ) )
 }
 
 /**
- * Generic, singleton notice manager.
- * Notices are persisted in the MAP_PLUGIN_PENDING_NOTICES WP option so they
- * survive page reloads until explicitly removed programmatically or by the user
- * clicking the dismiss (X) button.
- *
- * API: instance(), add(), remove(), has(), get(), get_all(), clear_all()
- *
- * Registration pattern: callers add()/remove() on admin_init based on current
- * state. The manager renders whatever is in the option on every admin page load.
+ * Generic, singleton notice manager; notices persist until removed or dismissed.
  */
 final class MAP_Admin_Notice_Manager {
 
@@ -50,6 +42,7 @@ final class MAP_Admin_Notice_Manager {
      *                        or { label, url, nonce_action, classes } for a link opened in a new tab
      *   string   capability  Min cap to see notice (default 'manage_options')
      *   array    screens     WP screen IDs where notice appears (empty = all)
+     *   bool     map_screens_only  Only on the plugin screens, as MyAgilePrivacyAdmin::is_map_screen() tells
      * }
      */
     public function add( $id, $args ) {
@@ -120,7 +113,6 @@ final class MAP_Admin_Notice_Manager {
 
     /**
      * Outputs all stored notices that pass capability and screen filters.
-     * Hooked to admin_notices.
      */
     public function render_all() {
         $notices = $this->get_all();
@@ -139,6 +131,8 @@ final class MAP_Admin_Notice_Manager {
             if ( ! empty( $args['screens'] ) && '' !== $screen_id ) {
                 if ( ! in_array( $screen_id, $args['screens'], true ) ) { continue; }
             }
+
+            if ( ! empty( $args['map_screens_only'] ) && ! ( class_exists( 'MyAgilePrivacyAdmin' ) && MyAgilePrivacyAdmin::is_map_screen() ) ) { continue; }
 
             $type        = isset( $args['type'] )        ? $args['type']        : 'info';
             $message     = isset( $args['message'] )     ? $args['message']     : '';
@@ -214,15 +208,12 @@ final class MAP_Admin_Notice_Manager {
     }
 
     /**
-     * Reserved for future asset enqueuing. JS is inline via render_inline_js();
-     * the stylesheet is enqueued by the admin class.
-     * Hooked to admin_enqueue_scripts.
+     * Reserved for future asset enqueuing.
      */
     public function enqueue_assets() {}
 
     /**
      * Prints the vanilla JS handler for dismiss and action buttons.
-     * Only outputs when notices are present. Hooked to admin_footer.
      */
     public function render_inline_js() {
         $notices = $this->get_all();
@@ -233,8 +224,7 @@ final class MAP_Admin_Notice_Manager {
     // ── AJAX handler ──────────────────────────────────────────────────────────
 
     /**
-     * AJAX: remove a notice from storage. Hooked to wp_ajax_map_remove_notice.
-     * Nonce param: 'security', action: 'map_remove_notice'.
+     * AJAX: remove a notice from storage.
      */
     public function ajax_remove() {
         if ( ! current_user_can( 'manage_options' ) ) {
@@ -255,7 +245,6 @@ final class MAP_Admin_Notice_Manager {
 
     /**
      * Returns the vanilla JS that wires up dismiss and action buttons.
-     * ajaxurl is the global WP admin variable - no PHP data injection needed.
      */
     private function get_inline_js() {
         return '(function(){' .

@@ -2,15 +2,7 @@
 if( !defined( 'ABSPATH' ) ) { exit; }
 
 /**
- * My Agile Privacy - Log guard
- *
- * Shared helpers for the debug log: value redaction and directory protection.
- * Kept free of side effects so it can be required from both full WP and
- * SHORTINIT without pulling anything else in.
- *
- * Include it with require_once: a top-of-file function_exists() guard would not
- * help, because top level declarations are bound while the file is compiled,
- * before any statement in it runs.
+ * Shared helpers for the debug log; include with require_once.
  *
  * @package    MyAgilePrivacy
  * @subpackage MyAgilePrivacy/includes
@@ -18,10 +10,6 @@ if( !defined( 'ABSPATH' ) ) { exit; }
 
 /**
  * Keys whose value is replaced before a log entry is written.
- *
- * The list the plugin already curates for what must not leave the site in clear
- * is the same set that must not land in a file either, so it is reused when the
- * class is available; the literals below are the SHORTINIT fallback.
  *
  * @return array
  */
@@ -58,7 +46,7 @@ function map_log_sensitive_keys()
 }
 
 /**
- * True while the secrets are being read: a log line written then is dropped.
+ * True while the protected values are being read: a log line written then is dropped.
  *
  * @param  bool|null $set
  * @return bool
@@ -76,7 +64,7 @@ function map_log_preparing( $set = null )
 }
 
 /**
- * Secret values that must not appear in a log line, whatever key carries them.
+ * Values that must not appear in a log line.
  *
  * @return array
  */
@@ -138,11 +126,6 @@ function map_log_sensitive_values()
 /**
  * Returns a copy of the value with sensitive entries replaced.
  *
- * Operates on a copy on purpose: several callers log a structure they are about
- * to send, so mutating it in place would alter what goes out. Strings are masked
- * by value, other scalars returned untouched, and the depth limit keeps
- * self-referencing structures from recursing forever.
- *
  * @param  mixed $data
  * @param  int   $depth
  * @return mixed
@@ -172,8 +155,7 @@ function map_log_redact( $data, $depth = 0 )
 
 	foreach( $source as $key => $value )
 	{
-		// The admin form posts every setting under its own name plus a suffix, so
-		// the comparison is made on the name without it.
+		// the admin form adds the _field suffix to each setting
 		$compare = $key;
 
 		if( is_string( $compare ) && '_field' === substr( $compare, -6 ) )
@@ -196,9 +178,6 @@ function map_log_redact( $data, $depth = 0 )
 /**
  * Drops the deny rules and the empty index into a directory, once per request.
  *
- * The condition is the presence of the two files rather than of the directory:
- * the directory already exists on every installation that has ever logged.
- *
  * @param  string $dir  directory path, trailing slash included
  * @return void
  */
@@ -206,7 +185,7 @@ function map_log_protect_dir( $dir )
 {
 	static $done = array();
 
-	if( empty( $dir ) || isset( $done[ $dir ] ) || !function_exists( 'file_put_contents' ) )
+	if( empty( $dir ) || isset( $done[ $dir ] ) || !function_exists( 'file_put_contents' ) || !is_dir( $dir ) )
 	{
 		return;
 	}

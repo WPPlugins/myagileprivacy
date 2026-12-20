@@ -16,34 +16,12 @@ if( !defined( "MAP_PLUGIN_NAME" ) )
 
 /**
 * Helper class to find a shortcode across all Pages (including page builders' meta).
-*
-* Public API:
-*   MyAgilePrivacyPoliciesHelper::find_shortcode_in_pages('map_test1', array(
-*       'post_type'        => array('page'),
-*       'post_status'      => array('publish','draft','private'),
-*       'batch'            => 200,
-*       'include_meta'     => true,
-*       'max_decode_bytes' => 10485760,
-*       'custom_pattern'   => null // optional PCRE to override default shortcode pattern
-*   ));
-*
-* Returns:
-*   array('check' => bool, 'ids' => array of IDs)
-*
-* Example for fixed texts:
-*   $res = MyAgilePrivacyPoliciesHelper::find_shortcode_in_pages(
-*       'myagileprivacy_fixed_text',
-*       array(
-*           'custom_pattern' => '/\[\s*myagileprivacy_fixed_text\b(?=[^\]]*\btext=(["\'])(?:cookie_policy|personal_data_policy)\1)[^\]]*\]/i'
-*       )
-*   );
 */
 
 final class MyAgilePrivacyPoliciesHelper
 {
 	/**
-	* Find a shortcode in all Pages (or provided post types), including page builder meta.
-	* Returns array('check' => bool, 'ids' => array of IDs)
+	* Find a shortcode in all Pages (or provided post types): array('check' => bool, 'ids' => array of IDs).
 	*/
 	public static function find_shortcode_in_pages($shortcode, $options = array())
 	{
@@ -171,8 +149,7 @@ final class MyAgilePrivacyPoliciesHelper
 	}
 
 	/**
-	* Build a regex for matching the shortcode:
-	* Matches [tag], [tag ...], [tag/], [/tag] - avoids false positives like [tag123]
+	* Build a regex for matching the shortcode: [tag], [tag ...], [tag/], [/tag], not [tag123].
 	*/
 	private static function build_shortcode_pattern($shortcode)
 	{
@@ -283,7 +260,6 @@ final class MyAgilePrivacyPoliciesHelper
 
 	/**
 	* Detect serialized strings that DO NOT contain objects (no O:/C:)
-	* Uses WordPress is_serialized if available, plus an object guard.
 	*/
 	private static function is_serialized_without_objects($data)
 	{

@@ -17,6 +17,8 @@
     <custom-field action="ignore">_map_help_url</custom-field>
     <custom-field action="ignore">_map_suggested_is_necessary</custom-field>
     <custom-field action="ignore">_map_page_reload_on_user_consent</custom-field>
+    <custom-field action="ignore">_map_data_categories</custom-field>
+    <custom-field action="ignore">_map_consent_key</custom-field>
   </custom-fields>
   <admin-texts>
     <key name="MyAgilePrivacy-1.0.0">

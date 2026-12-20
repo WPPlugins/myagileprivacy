@@ -4,9 +4,7 @@
  */
 
 
-/* ============================================================
-   1. SIGNATURE & BASE
-   ============================================================ */
+/* 1. SIGNATURE & BASE */
 
 /* Signature class - do not remove */
 .map-css-signature-my-agile-privacy-frontend { display: none !important; }
@@ -54,23 +52,19 @@
 }
 
 
-/* ============================================================
-   2. SHARED FONT RESET
-   All MAP root elements share the same font stack.
-   ============================================================ */
+/* 2. SHARED FONT RESET */
 
 #my-agile-privacy-notification-area,
 #map-blocked-content-notification-area,
 #mapSettingsPopup,
-#my-agile-privacy-consent-again {
+#my-agile-privacy-consent-again,
+#map-gpc-mark {
     font-family: -apple-system, sans-serif !important;
     font-display: swap !important;
 }
 
 
-/* ============================================================
-   3. NOTIFICATION AREA - BASE LAYOUT
-   ============================================================ */
+/* 3. NOTIFICATION AREA - BASE LAYOUT */
 
 #my-agile-privacy-notification-area,
 #map-blocked-content-notification-area {
@@ -111,9 +105,7 @@
 }
 
 
-/* ============================================================
-   4. NOTIFICATION AREA - TITLE BAR
-   ============================================================ */
+/* 4. NOTIFICATION AREA - TITLE BAR */
 
 #my-agile-privacy-notification-area .map_notify_title {
     padding: 10px 80px 10px 40px;
@@ -142,9 +134,7 @@
 }
 
 
-/* ============================================================
-   5. NOTIFICATION AREA - MESSAGE AREA
-   ============================================================ */
+/* 5. NOTIFICATION AREA - MESSAGE AREA */
 
 #my-agile-privacy-notification-area .map-area-container .map_notification-message {
     align-content: center;
@@ -230,9 +220,7 @@
 }
 
 
-/* ============================================================
-   6. NOTIFICATION AREA - BANNER DIMENSIONS
-   ============================================================ */
+/* 6. NOTIFICATION AREA - BANNER DIMENSIONS */
 
 #my-agile-privacy-notification-area.mapSizeWide {
     width: 100%;
@@ -247,9 +235,7 @@
 }
 
 
-/* ============================================================
-   7. NOTIFICATION AREA - BANNER POSITIONING
-   ============================================================ */
+/* 7. NOTIFICATION AREA - BANNER POSITIONING */
 
 #my-agile-privacy-notification-area.mapPositionTopLeft {
     top: 0;
@@ -322,9 +308,7 @@
 }
 
 
-/* ============================================================
-   8. NOTIFICATION AREA - FLOATING BANNER OFFSETS
-   ============================================================ */
+/* 8. NOTIFICATION AREA - FLOATING BANNER OFFSETS */
 
 #my-agile-privacy-notification-area.mapPositionTopLeft.map_floating_banner,
 #my-agile-privacy-notification-area.mapPositionTopRight.map_floating_banner,
@@ -355,9 +339,7 @@
 }
 
 
-/* ============================================================
-   9. NOTIFICATION AREA - BUTTONS
-   ============================================================ */
+/* 9. NOTIFICATION AREA - BUTTONS */
 
 #my-agile-privacy-notification-area .map_notification_container a {
     padding: 8px 0px !important;
@@ -553,9 +535,7 @@
 }
 
 
-/* ============================================================
-   10. NOTIFICATION AREA - LINKS & MISC
-   ============================================================ */
+/* 10. NOTIFICATION AREA - LINKS & MISC */
 
 #my-agile-privacy-notification-area .map-triggerGotoIABTCF,
 #my-agile-privacy-notification-area .map-triggerGotoIABTCFVendors,
@@ -599,9 +579,7 @@
 }
 
 
-/* ============================================================
-   11. NOTIFICATION AREA - BLOCKED CONTENT BAR
-   ============================================================ */
+/* 11. NOTIFICATION AREA - BLOCKED CONTENT BAR */
 
 #map-blocked-content-notification-area {
     padding: 20px 40px;
@@ -623,9 +601,7 @@
 }
 
 
-/* ============================================================
-   12. NOTIFICATION AREA - BRANDED BANNER LAYOUT
-   ============================================================ */
+/* 12. NOTIFICATION AREA - BRANDED BANNER LAYOUT */
 
 #my-agile-privacy-notification-area.mapSizeWideBranded {
     width: 90vw;
@@ -708,9 +684,7 @@
 }
 
 
-/* ============================================================
-   13. INLINE & CUSTOM NOTIFY
-   ============================================================ */
+/* 13. INLINE & CUSTOM NOTIFY */
 
 .map_inline_notify {
     display: flex;
@@ -752,10 +726,7 @@
     max-width: 90%;
 }
 
-/* Blocked video placeholder: mimics a player so the block reads as a
-   video at a glance. Every part is drawn with currentColor + alpha so
-   it adapts to whatever background/text color the user configured for
-   the inline notify. Click behavior (showConsentAgain) is unchanged. */
+/* Blocked video placeholder: a player look drawn in currentColor + alpha. */
 .map_video_placeholder {
     position: relative;
     border-radius: 12px;
@@ -846,9 +817,7 @@
     border-radius: 2px;
     flex-shrink: 0;
 }
-/* Blocked map placeholder: mirrors the video treatment with map cues
-   (pin marker on the neutral disc + fake zoom controls), everything in
-   currentColor + alpha for the same option-driven adaptability. */
+/* Blocked map placeholder: map cues drawn in currentColor + alpha. */
 .map_maps_placeholder {
     position: relative;
     z-index: 0;   /* own stacking context: the ::before map lives above the bg, below content */
@@ -857,10 +826,7 @@
     overflow: hidden;
     padding: 24px 24px 52px;
 }
-/* Stylized city map, barely visible: one large non-repeating drawing
-   (river, curved arteries, side streets, roundabout, park, POIs) scaled
-   with cover so it never tiles. Neutral gray works on both light and
-   dark user-configured backgrounds. Decoration only. */
+/* Stylized city map, barely visible: decoration only. */
 .map_maps_placeholder::before {
     content: '';
     position: absolute;
@@ -972,8 +938,7 @@
     }
 }
 
-/* Custom notify (shortcode widget next to blocked content): same
-   surface family as the blocked-content placeholders. */
+/* Custom notify (shortcode widget next to blocked content). */
 .map_custom_notify {
     display: none;
     color: #324962;
@@ -985,9 +950,7 @@
 }
 
 
-/* ============================================================
-   14. CONSENT-AGAIN BUTTON
-   ============================================================ */
+/* 14. CONSENT-AGAIN BUTTON */
 
 #my-agile-privacy-consent-again {
     position: fixed;
@@ -1193,9 +1156,267 @@
 }
 
 
-/* ============================================================
-   15. MODAL - BASE STRUCTURE
-   ============================================================ */
+/* 14b. BROWSER SIGNAL MARK */
+
+#map-gpc-mark,
+.map-gpc-inline {
+    --map-gpc-accent: #444444;
+    --map-gpc-text: #444;
+    --map-gpc-bg: #fff;
+    --map-gpc-ring: #1d1d1d;
+}
+
+#map-gpc-mark[hidden] {
+    display: none !important;
+}
+
+#map-gpc-mark {
+    position: fixed !important;
+    display: block !important;
+    z-index: 1000000000 !important;
+    bottom: var(--map-gpc-pill-bottom, 10px) !important;
+    top: auto !important;
+    box-sizing: border-box !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    max-width: calc(100vw - 40px) !important;
+    border-radius: var(--map-radius-gpc, 15px);
+    box-shadow: rgba(0, 0, 0, 0.05) 0px 6px 24px 0px, rgba(0, 0, 0, 0.08) 0px 0px 0px 1px;
+    text-align: left;
+}
+
+#map-gpc-mark.map-gpc-pill.right_position {
+    right: calc(28px + var(--map-gpc-tab-w, 0px)) !important;
+    left: auto !important;
+    max-width: calc(100vw - 48px - var(--map-gpc-tab-w, 0px)) !important;
+}
+
+#map-gpc-mark.map-gpc-pill.left_position {
+    left: calc(28px + var(--map-gpc-tab-w, 0px)) !important;
+    right: auto !important;
+    max-width: calc(100vw - 48px - var(--map-gpc-tab-w, 0px)) !important;
+}
+
+#map-gpc-mark.map-gpc-pill.center_position {
+    left: 50% !important;
+    right: auto !important;
+    transform: translateX(-50%) !important;
+    bottom: calc(18px + var(--map-gpc-tab-h, 0px)) !important;
+}
+
+@media (max-width: 480px) {
+    #map-gpc-mark.map-gpc-pill.right_position {
+        right: 20px !important;
+        bottom: calc(18px + var(--map-gpc-tab-h, 0px)) !important;
+        max-width: calc(100vw - 40px) !important;
+    }
+
+    #map-gpc-mark.map-gpc-pill.left_position {
+        left: 20px !important;
+        bottom: calc(18px + var(--map-gpc-tab-h, 0px)) !important;
+        max-width: calc(100vw - 40px) !important;
+    }
+}
+
+#map-gpc-mark.map-gpc-line {
+    left: 0 !important;
+    right: 0 !important;
+    bottom: var(--map-gpc-line-bottom, 0px) !important;
+    max-width: none !important;
+    transform: none !important;
+    padding: 4px 16px !important;
+    text-align: center !important;
+    background: var(--map-gpc-bg) !important;
+    border-top: 1px solid var(--map-gpc-accent) !important;
+    border-radius: 0;
+    box-shadow: rgba(0, 0, 0, 0.08) 0px -4px 16px 0px;
+}
+
+html.map-gpc-has-line {
+    scroll-padding-bottom: calc(var(--map-gpc-line-h, 40px) + 8px);
+}
+
+html.map-gpc-has-line body {
+    padding-bottom: calc(var(--map-gpc-body-pb0, 0px) + var(--map-gpc-line-h, 0px));
+}
+
+#map-gpc-mark button.map-gpc-mark,
+.map-gpc-inline button.map-gpc-mark {
+    all: unset;
+    box-sizing: border-box;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    max-width: 100%;
+    min-height: 24px;
+    margin: 0;
+    padding: 6px 10px 6px 4px;
+    font-family: inherit;
+    font-size: 12px;
+    line-height: 16px;
+    font-weight: 600;
+    color: var(--map-gpc-text);
+    background: var(--map-gpc-bg);
+    border: 1px solid var(--map-gpc-accent);
+    border-radius: var(--map-radius-gpc, 15px);
+    box-shadow: none;
+    text-transform: none;
+    letter-spacing: normal;
+    text-decoration: none;
+    text-align: left;
+    white-space: normal;
+    overflow-wrap: break-word;
+    vertical-align: middle;
+    cursor: pointer;
+}
+
+#map-gpc-mark button.map-gpc-mark:hover,
+#map-gpc-mark button.map-gpc-mark:focus,
+#map-gpc-mark button.map-gpc-mark:active,
+.map-gpc-inline button.map-gpc-mark:hover,
+.map-gpc-inline button.map-gpc-mark:focus,
+.map-gpc-inline button.map-gpc-mark:active {
+    color: var(--map-gpc-text);
+    background: var(--map-gpc-bg);
+    border: 1px solid var(--map-gpc-accent);
+    box-shadow: none;
+    text-transform: none;
+    letter-spacing: normal;
+    text-decoration: none;
+}
+
+#map-gpc-mark button.map-gpc-mark:focus-visible,
+.map-gpc-inline button.map-gpc-mark:focus-visible {
+    outline: 2px solid var(--map-gpc-ring);
+    outline-offset: 2px;
+    box-shadow: 0 0 0 2px #fff;
+}
+
+#map-gpc-mark.map-gpc-line button.map-gpc-mark {
+    border: 0;
+    padding-top: 2px;
+    padding-bottom: 2px;
+}
+
+.map-gpc-mark:hover .map-gpc-word {
+    text-decoration: underline;
+}
+
+.map-gpc-mark .map-gpc-check {
+    position: relative;
+    flex: 0 0 auto;
+    width: 16px;
+    height: 16px;
+    border-radius: 50%;
+    background: var(--map-gpc-accent);
+}
+
+.map-gpc-mark .map-gpc-check::after {
+    content: "";
+    position: absolute;
+    left: 5px;
+    top: 2.5px;
+    width: 4px;
+    height: 8px;
+    border: solid #fff;
+    border-width: 0 2px 2px 0;
+    transform: rotate(45deg);
+}
+
+.map-gpc-choices .map-gpc-mark .map-gpc-check {
+    display: none;
+}
+
+#map-gpc-mark.map-gpc-choices button.map-gpc-mark,
+.map-gpc-inline.map-gpc-choices button.map-gpc-mark {
+    padding-left: 10px;
+}
+
+.map-gpc-mark .map-gpc-short {
+    display: none;
+}
+
+.map-gpc-mark[data-map-gpc-phase="mark"] .map-gpc-full {
+    display: none;
+}
+
+.map-gpc-mark[data-map-gpc-phase="mark"] .map-gpc-short {
+    display: inline;
+}
+
+#map-gpc-mark button.map-gpc-mark[data-map-gpc-phase="full"] {
+    font-size: 13px;
+    max-width: min(360px, calc(100vw - 72px));
+}
+
+#map-gpc-mark.map-gpc-line button.map-gpc-mark[data-map-gpc-phase="full"] {
+    max-width: 100%;
+}
+
+.map-gpc-mark.map-gpc-shrinking .map-gpc-word {
+    animation: map-gpc-fade .3s ease-out;
+}
+
+@keyframes map-gpc-fade {
+    from { opacity: 0; }
+    to { opacity: 1; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .map-gpc-mark.map-gpc-shrinking .map-gpc-word {
+        animation: none;
+    }
+}
+
+.map-gpc-sr {
+    position: absolute !important;
+    width: 1px !important;
+    height: 1px !important;
+    padding: 0 !important;
+    margin: -1px !important;
+    overflow: hidden !important;
+    clip: rect(0, 0, 0, 0) !important;
+    white-space: nowrap !important;
+    border: 0 !important;
+}
+
+.map-gpc-inline {
+    display: inline-block;
+    margin: 0 8px 0 6px;
+    vertical-align: middle;
+}
+
+.map-do-not-sell-links > a.map-do-not-sell + a.map-do-not-sell {
+    margin-left: 0.5em;
+    padding-left: 0.6em;
+    border-left: 1px solid currentColor;
+}
+
+.map-gpc-inline button.map-gpc-mark {
+    font-size: 0.85em;
+    line-height: 1.3;
+    padding-top: 2px;
+    padding-bottom: 2px;
+}
+
+@media (forced-colors: active) {
+    .map-gpc-mark,
+    #map-gpc-mark button.map-gpc-mark,
+    .map-gpc-inline button.map-gpc-mark {
+        border: 1px solid ButtonText;
+    }
+
+    .map-gpc-mark .map-gpc-check {
+        background: ButtonText;
+    }
+
+    .map-gpc-mark .map-gpc-check::after {
+        border-color: ButtonFace;
+    }
+}
+
+
+/* 15. MODAL - BASE STRUCTURE */
 
 .map-modal {
     position: fixed;
@@ -1284,6 +1505,331 @@
     font-weight: bold;
 }
 
+/* Opt-out status */
+.map-modal .map-optout-status {
+    font-size: 14px;
+    font-weight: bold;
+    margin: 4px 0 0;
+}
+
+.map-modal .map-optout-status[hidden],
+.map-modal .map-optout-status span[hidden] {
+    display: none;
+}
+
+.map-modal .map-gpc-choices-status {
+    font-size: 14px;
+    font-weight: bold;
+    margin: 4px 0 0;
+}
+
+.map-modal .map-gpc-choices-status[hidden] {
+    display: none;
+}
+
+.map-modal .map-gpc-conflict {
+    font-size: 14px;
+    margin: 0 0 8px;
+}
+
+.map-modal .map-gpc-conflict[hidden] {
+    display: none;
+}
+
+/* above the tabs it is about the cookie and IAB switches, not the opt-out tab */
+#mapSettingsPopup:has(#map-privacy-ccpa-wrapper.map-wrappertab-active) .map-tab-container > .map-gpc-conflict {
+    display: none;
+}
+
+/* Confirmation of a privacy request */
+#mapSettingsPopup .map-ccpa-confirm {
+    display: block !important;
+    visibility: visible !important;
+    position: static !important;
+    margin: 0 0 12px !important;
+    padding: 12px 14px !important;
+    border: 0 !important;
+    border-left: 3px solid var(--map-accept-bg, #3d3d3d) !important;
+    border-radius: 4px;
+    background: #f2f2f2;
+    font-size: 14px;
+    line-height: 1.4;
+}
+
+#mapSettingsPopup .map-ccpa-confirm[hidden],
+#mapSettingsPopup .map-ccpa-confirm [hidden] {
+    display: none !important;
+}
+
+#mapSettingsPopup .map-ccpa-confirm p {
+    margin: 0 0 8px;
+}
+
+#mapSettingsPopup .map-ccpa-confirm .map-ccpa-confirm-question {
+    font-weight: bold;
+}
+
+#mapSettingsPopup .map-ccpa-confirm .map-ccpa-confirm-details a,
+#mapSettingsPopup .map-ccpa-confirm .map-ccpa-confirm-full a,
+#mapSettingsPopup .map-iab-cmode-note a {
+    color: inherit !important;
+    text-decoration: underline !important;
+}
+
+#mapSettingsPopup .map-ccpa-confirm .map-ccpa-confirm-full a:focus,
+#mapSettingsPopup .map-iab-cmode-note a:focus,
+#mapSettingsPopup .map-ccpa-confirm .map-ccpa-confirm-details a:focus {
+    outline: 2px solid currentColor !important;
+    outline-offset: 2px !important;
+}
+
+#mapSettingsPopup .map-ccpa-confirm .map-ccpa-confirm-question:focus:not(:focus-visible) {
+    outline: none !important;
+}
+
+#mapSettingsPopup .map-ccpa-confirm .map-ccpa-confirm-question:focus {
+    outline: 2px solid rgb(33, 37, 41) !important;
+    outline-offset: 2px !important;
+}
+
+#mapSettingsPopup .map-ccpa-confirm .map-ccpa-confirm-error {
+    margin: 0;
+    font-weight: bold;
+}
+
+#mapSettingsPopup .map-ccpa-confirm .map-ccpa-confirm-error:not(:empty) {
+    margin: 0 0 8px;
+}
+
+#mapSettingsPopup .map-ccpa-confirm .map-ccpa-confirm-buttons {
+    display: flex !important;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin: 0;
+}
+
+/* both answers carry the same weight */
+#mapSettingsPopup .map-ccpa-confirm .map-ccpa-confirm-button {
+    display: inline-block !important;
+    visibility: visible !important;
+    min-height: 24px;
+    padding: 8px 14px !important;
+    border: 1px solid var(--map-accept-bg, #3d3d3d) !important;
+    border-radius: var(--map-accept-radius, 4px) !important;
+    background: var(--map-accept-bg, #3d3d3d) !important;
+    color: var(--map-accept-fg, #fff) !important;
+    font: inherit;
+    font-weight: bold;
+    text-decoration: none !important;
+    cursor: pointer;
+}
+
+#mapSettingsPopup .map-ccpa-confirm .map-ccpa-confirm-button:hover,
+#mapSettingsPopup .map-ccpa-confirm .map-ccpa-confirm-button:focus {
+    border-color: var(--map-accept-bg, #3d3d3d) !important;
+    background: var(--map-accept-bg, #3d3d3d) !important;
+    color: var(--map-accept-fg, #fff) !important;
+    filter: brightness(0.88);
+}
+
+#mapSettingsPopup .map-ccpa-confirm .map-ccpa-confirm-button[hidden] {
+    display: none !important;
+}
+
+#mapSettingsPopup .map-ccpa-confirm .map-ccpa-confirm-button:focus {
+    outline: 2px solid rgb(33, 37, 41) !important;
+    outline-offset: 2px !important;
+}
+
+#mapSettingsPopup .map-ccpa-confirm .map-ccpa-confirm-button:focus:not(:focus-visible) {
+    outline: none !important;
+}
+
+#mapSettingsPopup .map-ccpa-confirm .map-ccpa-confirm-button:disabled {
+    cursor: wait;
+    opacity: 0.6;
+}
+
+/* Advertising partners locked by an opt-out request */
+#mapSettingsPopup .map-ccpa-iab-note {
+    font-size: 14px;
+    font-weight: bold;
+    margin: 0 0 8px;
+}
+
+#mapSettingsPopup .map-ccpa-iab-note[hidden] {
+    display: none !important;
+}
+
+/* Sensitive data and precise geolocation */
+#mapSettingsPopup .map-us-sensitive-note,
+#mapSettingsPopup .map-iab-sf1-note,
+#mapSettingsPopup .map-iab-sf1-all-note,
+#mapSettingsPopup .map-iab-cmode-note {
+    font-size: 14px;
+    margin: 0 0 8px;
+}
+
+#mapSettingsPopup .map-iab-cmode-note[hidden] {
+    display: none !important;
+}
+
+#mapSettingsPopup .map-us-sensitive-note[hidden],
+#mapSettingsPopup .map-iab-sf1-note[hidden],
+#mapSettingsPopup .map-iab-sf1-all-note[hidden] {
+    display: none !important;
+}
+
+#mapSettingsPopup .map-slider[aria-disabled="true"] {
+    cursor: not-allowed;
+    filter: grayscale(100%);
+}
+
+#mapSettingsPopup .map-privacy-iab-tcf-accept-all-button[aria-disabled="true"] {
+    cursor: not-allowed;
+}
+
+/* with the opt-out tab in the panel its own status area replaces the header line */
+#mapSettingsPopup.map-ccpa-tab-on .map-optout-status,
+#mapSettingsPopup.map-ccpa-tab-on .map-gpc-choices-status {
+    display: none !important;
+}
+
+/* Privacy request tab */
+#map-privacy-ccpa-wrapper .map-ccpa-tab h3 {
+    font-size: 18px;
+    font-weight: bold;
+    color: inherit;
+    margin: 8px 0 8px 0;
+}
+
+#map-privacy-ccpa-wrapper .map-ccpa-tab h4 {
+    font-size: 16px;
+    font-weight: bold;
+    color: inherit;
+    margin: 20px 0 8px 0;
+}
+
+#map-privacy-ccpa-wrapper .map-ccpa-tab h3:focus:not(:focus-visible),
+#map-privacy-ccpa-wrapper .map-ccpa-tab h4:focus:not(:focus-visible) {
+    outline: none !important;
+}
+
+#map-privacy-ccpa-wrapper .map-ccpa-tab h3:focus,
+#map-privacy-ccpa-wrapper .map-ccpa-tab h4:focus {
+    outline: 2px solid rgb(33, 37, 41) !important;
+    outline-offset: 2px !important;
+}
+
+#map-privacy-ccpa-wrapper .map-ccpa-status:not(:empty) {
+    margin: 0 0 12px;
+    padding: 10px 14px;
+    border-left: 3px solid var(--map-accept-bg, #3d3d3d);
+    border-radius: 4px;
+    background: #f2f2f2;
+}
+
+#map-privacy-ccpa-wrapper .map-ccpa-status p {
+    margin: 0 0 4px;
+}
+
+#map-privacy-ccpa-wrapper .map-ccpa-status p:first-child {
+    font-weight: bold;
+}
+
+#map-privacy-ccpa-wrapper .map-ccpa-actions {
+    display: flex !important;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin: 0 0 8px;
+}
+
+#map-privacy-ccpa-wrapper .map-ccpa-button,
+.map-ccpa-accent .map-ccpa-request-button {
+    display: inline-block !important;
+    visibility: visible !important;
+    min-height: 24px;
+    min-width: 24px;
+    max-width: 100%;
+    box-sizing: border-box;
+    padding: 8px 14px !important;
+    border: 1px solid var(--map-accept-bg, #3d3d3d) !important;
+    border-radius: var(--map-accept-radius, 4px) !important;
+    background: var(--map-accept-bg, #3d3d3d) !important;
+    color: var(--map-accept-fg, #fff) !important;
+    font: inherit;
+    font-weight: bold;
+    line-height: 1.4;
+    text-align: center;
+    text-decoration: none !important;
+    /* themes force single-line buttons */
+    white-space: normal !important;
+    overflow-wrap: break-word;
+    cursor: pointer;
+}
+
+/* long URLs in the policy texts on narrow screens */
+[class^="map_"] a,
+[class*=" map_"] a {
+    word-wrap: break-word;
+    overflow-wrap: break-word;
+}
+
+#map-privacy-ccpa-wrapper .map-ccpa-button:hover,
+#map-privacy-ccpa-wrapper .map-ccpa-button:focus,
+.map-ccpa-accent .map-ccpa-request-button:hover,
+.map-ccpa-accent .map-ccpa-request-button:focus {
+    border-color: var(--map-accept-bg, #3d3d3d) !important;
+    background: var(--map-accept-bg, #3d3d3d) !important;
+    color: var(--map-accept-fg, #fff) !important;
+    filter: brightness(0.88);
+}
+
+#map-privacy-ccpa-wrapper .map-ccpa-retry {
+    padding: 4px 10px !important;
+    margin-left: 4px;
+}
+
+#map-privacy-ccpa-wrapper .map-ccpa-button:focus,
+.map-ccpa-accent .map-ccpa-request-button:focus {
+    outline: 2px solid rgb(33, 37, 41) !important;
+    outline-offset: 2px !important;
+}
+
+#map-privacy-ccpa-wrapper .map-ccpa-button:focus:not(:focus-visible),
+.map-ccpa-accent .map-ccpa-request-button:focus:not(:focus-visible) {
+    outline: none !important;
+}
+
+.map-ccpa-accent .map-ccpa-request {
+    margin: 0 0 8px;
+}
+
+#map-privacy-ccpa-wrapper .map-ccpa-policy-link a {
+    font: inherit;
+    color: inherit;
+    text-decoration: underline;
+}
+
+#map-privacy-ccpa-wrapper .map-ccpa-policy-link a:hover {
+    text-decoration-thickness: 2px;
+}
+
+#map-privacy-ccpa-wrapper .map-ccpa-button:disabled {
+    cursor: wait;
+    opacity: 0.6;
+}
+
+#map-privacy-ccpa-wrapper .map-ccpa-code {
+    overflow-wrap: anywhere;
+    word-break: break-all;
+}
+
+#map-privacy-ccpa-wrapper [hidden],
+#map-privacy-ccpa-wrapper .map-ccpa-button[hidden] {
+    display: none !important;
+}
+
 /* Close button */
 .map-modal .map-modal-close {
     all: unset !important;
@@ -1313,9 +1859,7 @@
 }
 
 
-/* ============================================================
-   16. MODAL - BACKDROP
-   ============================================================ */
+/* 16. MODAL - BACKDROP */
 
 .map-modal-backdrop {
     position: fixed;
@@ -1352,9 +1896,7 @@
 }
 
 
-/* ============================================================
-   17. MODAL - SHOW / FADE / BLOWUP ANIMATIONS
-   ============================================================ */
+/* 17. MODAL - SHOW / FADE / BLOWUP ANIMATIONS */
 
 .map-modal.map-fade .map-modal-dialog {
     transition: -webkit-transform .3s ease-out;
@@ -1405,9 +1947,7 @@
 }
 
 
-/* ============================================================
-   18. MODAL - FULL-SCREEN STRETCH (blowup layout fix)
-   ============================================================ */
+/* 18. MODAL - FULL-SCREEN STRETCH */
 
 .map-modal.map-blowup.map-show {
     display: flex !important;
@@ -1444,9 +1984,7 @@
 }
 
 
-/* ============================================================
-   19. MODAL - BODY CONTENT
-   ============================================================ */
+/* 19. MODAL - BODY CONTENT */
 
 .map-modal-body .modal_credits {
     font-size: 11px;
@@ -1515,9 +2053,7 @@
 }
 
 
-/* ============================================================
-   20. SWITCH / TOGGLE
-   ============================================================ */
+/* 20. SWITCH / TOGGLE */
 
 .map-switch {
     display: inline-block;
@@ -1618,9 +2154,7 @@ span.map-necessary-caption {
 }
 
 
-/* ============================================================
-   21. TAB SYSTEM
-   ============================================================ */
+/* 21. TAB SYSTEM */
 
 .my_agile_privacy_activate._raw_type_mode { display: none; }
 
@@ -1776,9 +2310,7 @@ span.map-necessary-caption {
 }
 
 
-/* ============================================================
-   22. SETTINGS POPUP (mapSettingsPopup)
-   ============================================================ */
+/* 22. SETTINGS POPUP (mapSettingsPopup) */
 
 #mapSettingsPopup .map-wrappertab-navigation {
     list-style-type: none;
@@ -1805,7 +2337,17 @@ span.map-necessary-caption {
     outline-offset: 1px !important;
 }
 
+#mapSettingsPopup .map-wrappertab-navigation li a:focus:not(:focus-visible) {
+    outline: none !important;
+}
+
+#mapSettingsPopup .map-wrappertab-navigation li a:focus-visible {
+    outline: 2px solid rgb(33, 37, 41) !important;
+    outline-offset: 2px !important;
+}
+
 #mapSettingsPopup .map-wrappertab-navigation li a.active-wrappertab-nav,
+#mapSettingsPopup .map-wrappertab-navigation li a[aria-selected="true"],
 #mapSettingsPopup .map-wrappertab-navigation li a:hover {
     background-color: #0092baa8;
     color: white !important;
@@ -1817,6 +2359,11 @@ span.map-necessary-caption {
 
 #mapSettingsPopup .map-wrappertab.map-wrappertab-active {
     display: block;
+}
+
+/* Tab kept hidden until a script enables it */
+#mapSettingsPopup .map-tab-dormant {
+    display: none !important;
 }
 
 /* Privacy policy link */
@@ -1901,9 +2448,7 @@ span.map-necessary-caption {
 }
 
 
-/* ============================================================
-   23. INFO OVERLAY (deviceStorageDisclosureUrl)
-   ============================================================ */
+/* 23. INFO OVERLAY (deviceStorageDisclosureUrl) */
 
 #map-info-overlay-backdrop {
     position: fixed;
@@ -2139,9 +2684,7 @@ span.map-necessary-caption {
 }
 
 
-/* ============================================================
-   24. MEDIA QUERIES
-   ============================================================ */
+/* 24. MEDIA QUERIES */
 
 /* ------ min-width: 992px (desktop) ------ */
 
@@ -2672,5 +3215,343 @@ span.map-necessary-caption {
 
     .map-modal .map-h4-heading {
         font-size: 20px !important;
+    }
+}
+
+
+/* 25. DATA CATEGORIES - COOKIE POLICY BOXES AND SECOND LAYER DETAILS */
+
+/* Cookie Policy boxes */
+div.map-cookie-list.map-cookie-list {
+    display: block;
+    float: none;
+    padding: 0;
+    border: 0 none;
+    border-radius: 0;
+    background: none;
+    box-shadow: none;
+    box-sizing: border-box;
+}
+
+.map-cookie-list div.map-cookie-list-item,
+.map-cookie-list .map-cookie-list-item p.map-cookie-list-title,
+.map-cookie-list .map-cookie-list-item div.map-cookie-list-desc,
+.map-cookie-list .map-cookie-list-item p.map-data-categories {
+    display: block;
+    float: none;
+    width: auto;
+    max-width: none;
+    margin: 0;
+    padding: 0;
+    border: 0 none;
+    border-radius: 0;
+    background: none;
+    box-shadow: none;
+    box-sizing: border-box;
+}
+
+div.map-cookie-list.map-cookie-list::before,
+div.map-cookie-list.map-cookie-list::after,
+.map-cookie-list div.map-cookie-list-item::before,
+.map-cookie-list div.map-cookie-list-item::after,
+.map-cookie-list .map-cookie-list-item p.map-cookie-list-title::before,
+.map-cookie-list .map-cookie-list-item p.map-cookie-list-title::after,
+.map-cookie-list .map-cookie-list-item p.map-cookie-list-title strong::before,
+.map-cookie-list .map-cookie-list-item p.map-cookie-list-title strong::after,
+.map-cookie-list .map-cookie-list-item div.map-cookie-list-desc::before,
+.map-cookie-list .map-cookie-list-item div.map-cookie-list-desc::after,
+.map-cookie-list .map-cookie-list-item p.map-data-categories::before,
+.map-cookie-list .map-cookie-list-item p.map-data-categories::after,
+.map-cookie-list .map-cookie-list-item p.map-data-categories b::before,
+.map-cookie-list .map-cookie-list-item p.map-data-categories b::after {
+    content: none;
+}
+
+.map-cookie-list div.map-cookie-list-item {
+    display: flow-root;
+    margin: 0 0 14px;
+    padding: 14px 18px;
+    border: 1px solid rgb(118, 118, 118);
+    border-radius: 6px;
+}
+
+.map-cookie-list div.map-cookie-list-item:last-child {
+    margin-bottom: 0;
+}
+
+.map-cookie-list .map-cookie-list-item p.map-cookie-list-title {
+    margin: 0 0 6px !important;
+    font-size: 1.1em;
+    font-weight: 700;
+}
+
+.map-cookie-list .map-cookie-list-item p.map-cookie-list-title strong,
+.map-cookie-list .map-cookie-list-item p.map-data-categories b,
+.map-modal .map-data-categories-panel p.map-data-categories b {
+    display: inline;
+    float: none;
+    margin: 0;
+    padding: 0;
+    border: 0 none;
+    background: none;
+    box-shadow: none;
+}
+
+.map-cookie-list .map-cookie-list-item p.map-cookie-list-title strong {
+    font-weight: inherit;
+}
+
+/* Service description: theme content, only what would break the box is reset */
+.map-cookie-list .map-cookie-list-desc p,
+.map-cookie-list .map-cookie-list-desc div,
+.map-cookie-list .map-cookie-list-desc ul,
+.map-cookie-list .map-cookie-list-desc ol {
+    float: none;
+    width: auto;
+    max-width: none;
+    border: 0 none;
+    background: none;
+    box-shadow: none;
+}
+
+.map-cookie-list .map-cookie-list-desc li {
+    float: none;
+    width: auto;
+    max-width: none;
+    border: 0 none;
+    background-color: transparent;
+    box-shadow: none;
+}
+
+.map-cookie-list .map-cookie-list-desc p,
+.map-cookie-list .map-cookie-list-desc div {
+    margin-right: 0;
+    margin-left: 0;
+    padding-right: 0;
+    padding-left: 0;
+}
+
+.map-cookie-list .map-cookie-list-desc p::before,
+.map-cookie-list .map-cookie-list-desc p::after,
+.map-cookie-list .map-cookie-list-desc div::before,
+.map-cookie-list .map-cookie-list-desc div::after,
+.map-cookie-list .map-cookie-list-desc ul::before,
+.map-cookie-list .map-cookie-list-desc ul::after,
+.map-cookie-list .map-cookie-list-desc ol::before,
+.map-cookie-list .map-cookie-list-desc ol::after {
+    content: none;
+}
+
+.map-cookie-list .map-cookie-list-item div.map-cookie-list-desc > :first-child {
+    margin-top: 0 !important;
+}
+
+.map-cookie-list .map-cookie-list-item div.map-cookie-list-desc > :last-child {
+    margin-bottom: 0 !important;
+}
+
+.map-cookie-list .map-cookie-list-item p.map-data-categories {
+    margin: 12px 0 0 !important;
+    padding: 8px 0 0;
+    border-top: 1px dashed rgb(118, 118, 118);
+    font-size: .875em;
+}
+
+.map-cookie-list .map-cookie-list-item p.map-data-categories b {
+    font-weight: 700;
+}
+
+/* Second layer: collapsed details under each service */
+.map-modal details.map-data-categories-more,
+.map-modal .map-data-categories-more summary.map-data-categories-summary,
+.map-modal .map-data-categories-more div.map-data-categories-panel,
+.map-modal .map-data-categories-panel p.map-data-categories {
+    float: none;
+    width: auto;
+    max-width: none;
+    margin: 0;
+    padding: 0;
+    border: 0 none;
+    border-radius: 0;
+    background: none;
+    box-shadow: none;
+    box-sizing: border-box;
+    text-transform: none;
+    letter-spacing: normal;
+    line-height: 1.5;
+}
+
+.map-modal details.map-data-categories-more {
+    display: block;
+    margin: 0 0 8px;
+    color: inherit;
+    font-weight: 400;
+    list-style: none;
+    cursor: auto;
+}
+
+.map-modal .map-data-categories-more summary.map-data-categories-summary {
+    display: inline-block;
+    position: relative;
+    list-style: none;
+    cursor: pointer;
+    color: inherit;
+    font-size: .875em;
+    font-weight: 400;
+    text-decoration: underline;
+}
+
+.map-modal .map-data-categories-more summary.map-data-categories-summary::-webkit-details-marker {
+    display: none;
+}
+
+.map-modal .map-data-categories-more summary.map-data-categories-summary:focus {
+    outline: 1px solid rgb(33, 37, 41) !important;
+    outline-offset: 1px !important;
+}
+
+.map-modal .map-data-categories-more summary.map-data-categories-summary:focus:not(:focus-visible) {
+    outline: none !important;
+}
+
+.map-modal details.map-data-categories-more::details-content {
+    display: block;
+    margin: 0;
+    padding: 0;
+    border: 0 none;
+    background: none;
+    box-shadow: none;
+}
+
+.map-modal .map-data-categories-more summary.map-data-categories-summary::before {
+    content: "\203A";
+    content: "\203A" / "";
+    position: static;
+    display: inline-block;
+    float: none;
+    width: 1em;
+    margin: 0 .15em;
+    padding: 0;
+    border: 0 none;
+    background: none;
+    font-size: 1.15em;
+    line-height: 1;
+    text-align: center;
+    transform: none;
+}
+
+/* Open state */
+.map-modal .map-data-categories-more[open] > summary.map-data-categories-summary::before {
+    direction: ltr;
+    unicode-bidi: isolate;
+    transform: rotate(90deg);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+
+    .map-modal .map-data-categories-more summary.map-data-categories-summary::before {
+        transition: transform .15s ease-out;
+    }
+}
+
+.map-modal .map-data-categories-more summary.map-data-categories-summary::after,
+.map-modal .map-data-categories-more div.map-data-categories-panel::before,
+.map-modal .map-data-categories-more div.map-data-categories-panel::after,
+.map-modal .map-data-categories-panel p.map-data-categories::before,
+.map-modal .map-data-categories-panel p.map-data-categories::after,
+.map-modal .map-data-categories-panel p.map-data-categories b::before,
+.map-modal .map-data-categories-panel p.map-data-categories b::after {
+    content: none;
+}
+
+.map-modal .map-data-categories-more div.map-data-categories-panel {
+    display: block;
+    margin: 8px 0 0;
+    padding: 10px 14px;
+    border-inline-start: 3px solid rgba(127, 127, 127, .5);
+    background-color: rgba(127, 127, 127, .06);
+    font-size: .875em;
+}
+
+.map-modal .map-data-categories-panel p.map-data-categories {
+    display: block;
+    font-weight: 400;
+}
+
+.map-modal .map-data-categories-panel p.map-data-categories b {
+    font-weight: 700;
+}
+
+/* Colours derived from the text colour where supported */
+@supports (color: color-mix(in srgb, red 50%, blue)) {
+
+    .map-cookie-list div.map-cookie-list-item {
+        border-color: color-mix(in srgb, currentColor 78%, transparent);
+    }
+
+    .map-cookie-list .map-cookie-list-item p.map-data-categories {
+        border-top-color: color-mix(in srgb, currentColor 40%, transparent);
+    }
+
+    .map-modal .map-data-categories-more div.map-data-categories-panel {
+        border-inline-start-color: color-mix(in srgb, currentColor 35%, transparent);
+        background-color: color-mix(in srgb, currentColor 5%, transparent);
+    }
+}
+
+/* Customer image in the branded banner: after every other branded rule */
+#my-agile-privacy-notification-area #my-agile-privacy-notification-content .map_branded-box.map_branded-custom {
+    flex: 0 0 auto !important;
+    width: 300px !important;
+    max-width: 300px !important;
+    height: 141px !important;
+    align-self: center !important;
+    display: block !important;
+    overflow: hidden !important;
+    margin: 0 !important;
+    padding: 0 !important;
+}
+
+#my-agile-privacy-notification-area #my-agile-privacy-notification-content .map_branded-box.map_branded-custom img.map_branded-img {
+    display: block !important;
+    width: 100% !important;
+    height: 100% !important;
+    max-width: none !important;
+    max-height: none !important;
+    min-width: 0 !important;
+    min-height: 0 !important;
+    object-fit: contain !important;
+    object-position: center !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    border: 0 !important;
+    border-radius: 0 !important;
+    box-shadow: none !important;
+    filter: none !important;
+    opacity: 1 !important;
+    transform: none !important;
+    float: none !important;
+    position: static !important;
+    background: none !important;
+    visibility: visible !important;
+    clip-path: none !important;
+}
+
+@media (max-width: 1024px) {
+
+    #my-agile-privacy-notification-area #my-agile-privacy-notification-content .map_branded-box.map_branded-custom {
+        width: 150px !important;
+        max-width: 150px !important;
+        height: 70px !important;
+    }
+}
+
+@media (max-width: 450px) {
+
+    #my-agile-privacy-notification-area #my-agile-privacy-notification-content .map_branded-box.map_branded-custom {
+        width: 160px !important;
+        max-width: 100% !important;
+        height: 40px !important;
+        margin: 0 0 6px 0 !important;
     }
 }

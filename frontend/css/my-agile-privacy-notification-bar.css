@@ -93,7 +93,7 @@
     padding: 0 !important;
 }
 
-/*colonna di larghezza fissa: le schede restano allineate qualunque sia la forma della mascotte*/
+/*fixed-width column: the cards stay aligned whatever the mascot shape*/
 #mapx_notification_bar.mapx_nb--card .mapx_nb_mascot {
     display: flex !important;
     align-items: center !important;
@@ -103,7 +103,7 @@
     line-height: 0 !important;
 }
 
-/*le due mascotte hanno proporzioni diverse: pareggiarle in altezza*/
+/*the two mascots have different proportions: same height for both*/
 #mapx_notification_bar.mapx_nb--card .mapx_nb_mascot img {
     display: block !important;
     width: auto !important;

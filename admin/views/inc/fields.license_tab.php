@@ -8,12 +8,7 @@ if( !defined( 'MAP_PLUGIN_NAME' ) )
 
 $locale = MyAgilePrivacy::get_locale();
 
-$buyLink = 'https://www.myagileprivacy.com/en/';
-
-if( $locale && $locale == 'it_IT' )
-{
-	$buyLink = 'https://www.myagileprivacy.com/';
-}
+$buyLink = 'https://www.myagileprivacy.com/' . MyAgilePrivacy::get_site_language( $locale ) . '/';
 
 $map_lc_hide_local = ( isset( $rconfig ) && isset( $rconfig['lc_hide_local'] ) && MyAgilePrivacy::looseEqualsPhp8( $rconfig['lc_hide_local'], 1 ) );
 
@@ -77,7 +72,7 @@ $map_dont_ask_block = ( isset( $caller ) && $caller === 'dashboardOptionsWrapper
 
 	<div class="license_code_wrapper <?php if( isset( $rconfig ) && isset( $rconfig['lc_hide_local'] ) && MyAgilePrivacy::looseEqualsPhp8( $rconfig['lc_hide_local'], 1 ) ) echo 'd-none'; ?>">
 
-		<!-- chiave di licenza -->
+		<!-- license key -->
 		<div class="row mb-4">
 			<label for="license_code_field" class="col-sm-5 col-form-label">
 				<?php echo wp_kses_post( __( 'License code', 'MAP_txt' ) ); ?>
@@ -117,7 +112,7 @@ $map_dont_ask_block = ( isset( $caller ) && $caller === 'dashboardOptionsWrapper
 						echo wp_kses_post( __( "Would you like to verify the status of your subscription, download invoices, or carry out other administrative tasks?", 'MAP_txt' ) );
 					?><br>
 
-					<a href="<?php echo esc_url( MAP_Helpdesk_Links::get( 'private_area_app' ) ); ?>" target="_blank" rel="noopener"><?php echo wp_kses_post( __( "Click here to access your user area.", 'MAP_txt' ) ); ?></a>
+					<a href="<?php echo esc_url( MAP_Helpdesk_Links::get( 'private_area_app' ) ); ?>" target="_blank" rel="noopener"><?php echo wp_kses_post( __( "Click here to access your Customer Area.", 'MAP_txt' ) ); ?></a>
 
 					<?php
 						endif;
@@ -130,7 +125,7 @@ $map_dont_ask_block = ( isset( $caller ) && $caller === 'dashboardOptionsWrapper
 
 		<div class="<?php if( !$the_settings['summary_text'] ) echo 'd-none';  ?>">
 
-			<!-- email associata -->
+			<!-- email -->
 			<div class="row mb-4 d-none">
 				<label for="customer_email_field" class="col-sm-5 col-form-label">
 					<?php echo wp_kses_post( __( 'Your e-mail', 'MAP_txt' ) ); ?>
@@ -155,7 +150,7 @@ $map_dont_ask_block = ( isset( $caller ) && $caller === 'dashboardOptionsWrapper
 				</div>
 			</div> <!-- row -->
 
-			<!-- sommario licenza -->
+			<!-- summary -->
 			<div class="row mb-4 d-none">
 				<label for="summary_text_field" class="col-sm-5 col-form-label">
 					<?php echo wp_kses_post( __( 'License summary', 'MAP_txt' ) ); ?>

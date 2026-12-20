@@ -3,18 +3,18 @@ Contributors: FormulaAgile
 Donate link: https://www.myagileprivacy.com/en/
 Tags: cookie consent, google consent mode, cmp, consent management, cookie policy
 Requires at least: 4.4.0
-Tested up to: 7.1
-Stable tag: 3.4.1
+Tested up to: 7.2
+Stable tag: 3.4.2
 Requires PHP: 5.6
 License: GPLv3
 License URI: https://www.gnu.org/licenses/gpl-3.0.html
 
-**Effortlessly set up cookie notices and privacy policies**.
-Avoid fines by staying compliant with GDPR, nFADP, PIPEDA, LGPD, CCPA/CPRA and 19 more.
+**Set up cookie notices and privacy policies**.
+Avoid fines by staying compliant with GDPR, UK GDPR, nFADP, PIPEDA, LGPD, CCPA/CPRA and 23 more.
 
 == Description ==
 
-**My Agile Privacy®** is a **self-hosted** plugin that provides tools to manage cookie consent and to help align with **data protection regulations**. It supports compliance efforts with GDPR (DSGVO), Swiss FADP (nLPD/nFADP), PIPEDA, LGPD, CCPA/CPRA, CPA, CTDPA, DPDPA, ICDPA, INCDPA, KCDPA, MCDPA, MODPA, MTCDPA, NDPA, NRS 603A, NHPA, NJDPA, OCPA, RIDTPPA, TIPA, TDPSA, UCPA, and VCDPA.
+**My Agile Privacy®** is a **self-hosted** plugin that provides tools to manage cookie consent and to help align with **data protection regulations**. It supports compliance efforts with GDPR (DSGVO), UK GDPR, Swiss FADP (nLPD/nFADP), PIPEDA, LGPD, CCPA/CPRA, APDPA, CPA, CTDPA, DPDPA, FDBR, ICDPA, INCDPA, KCDPA, LDPA, MCDPA, MODPA, MTCDPA, NDPA, NHPA, NJDPA, NRS 603A, OCPA, RIDTPPA, SB 546 (Oklahoma), TDPSA, TIPA, UCPA, and VCDPA.
 My Agile Privacy® is available in **Albanian, Azerbaijani, Bosnian, Bulgarian, Catalan, Croatian, Czech, Danish, Dutch, English, Estonian, Finnish, French, German, Greek, Hungarian, Italian, Latvian, Lithuanian, Macedonian, Norwegian, Polish, Portuguese, Romanian, Russian, Serbian, Slovak, Slovenian, Spanish, Swedish, Turkish and Ukrainian**.  It supports **multilingual sites** using **WPML, Polylang, TranslatePress, Weglot**, or **Falang**.
 
 [youtube https://youtu.be/l7960ISPTBw]
@@ -32,7 +32,7 @@ My Agile Privacy® is available in **Albanian, Azerbaijani, Bosnian, Bulgarian, 
 
 - ⚡️ Cookie consent and personal data consent management
 
-- ⭐ Support for GDPR, Swiss FADP (nLPD/nFADP), PIPEDA, LGPD, CCPA/CPRA, CPA, CTDPA, DPDPA, ICDPA, INCDPA, KCDPA, MCDPA, MODPA, MTCDPA, NDPA, NRS 603A, NHPA, NJDPA, OCPA, RIDTPPA, TIPA, TDPSA, UCPA, VCDPA
+- ⭐ Support for GDPR, UK GDPR, Swiss FADP (nLPD/nFADP), PIPEDA, LGPD, CCPA/CPRA, APDPA, CPA, CTDPA, DPDPA, FDBR, ICDPA, INCDPA, KCDPA, LDPA, MCDPA, MODPA, MTCDPA, NDPA, NHPA, NJDPA, NRS 603A, OCPA, RIDTPPA, SB 546 (Oklahoma), TDPSA, TIPA, UCPA, VCDPA
 
 - 🚀 IAB TCF 2.4 support
 
@@ -40,7 +40,7 @@ My Agile Privacy® is available in **Albanian, Azerbaijani, Bosnian, Bulgarian, 
 
 - ⭐ Multilingual support at no extra cost (WPML, Polylang, TranslatePress, Weglot, Falang)
 
-- 🚀 IAB GPP support: US National section
+- 🚀 IAB GPP support: US state sections
 
 - ⚡️ Geolocation with per-country consent rules
 
@@ -65,14 +65,14 @@ My Agile Privacy® is certified by [IAB](https://iabeurope.eu/cmp-list/), [Googl
 == IAB Global Privacy Platform (GPP) ==
 Ad vendors stop guessing. My Agile Privacy® publishes the visitor's choice through the **IAB GPP** API, so every vendor on your page reads one signal instead of looking for cookies of its own.
 
-The string carries the **US National** section, and the European **TCF** section when IAB TCF is enabled. Our IAB CMP ID is **403**.
+The string carries the section of the visitor's US state, for the 16 states that have one, when geolocation is on and that state's law is selected and complete in the Policy Assistant; it carries the European **TCF** section when IAB TCF is enabled. Our IAB CMP ID is **403**.
 
-The signal stays closed until the visitor answers, so vendors know when to wait, and it updates the moment they change their mind. A **Global Privacy Control** signal from the browser is honored as an opt-out.
+The signal stays closed until the visitor answers, so vendors know when to wait, and it updates the moment they change their mind. State sections that provide for it also carry the browser's **Global Privacy Control** signal.
 
 == Geolocation ==
 Different countries, different rules. My Agile Privacy® resolves where the visitor is and applies the consent regime you set for that country: opt-in where consent must come first, opt-out where the law allows it.
 
-You decide which countries get which treatment. If the country cannot be determined, the strictest regime applies. A **Global Privacy Control** signal always wins: the banner is shown, and nothing is unblocked until the visitor chooses.
+You decide which countries get which treatment. If the country cannot be determined, the strictest regime applies. Where a selected US state law requires it, a **Global Privacy Control** signal is honored as an opt-out: no banner is shown and the refusal is recorded. Otherwise, where the opt-in regime applies, the banner is shown and nothing is unblocked until the visitor chooses; where the opt-out regime applies, the signal is recorded as an opt-out with no banner.
 
 == Consent Statistics ==
 Know how your banner actually performs. My Agile Privacy® counts how many visitors see the cookie banner and what they do next: consent, rejection, no choice, or implicit consent where geolocation applies it.
@@ -162,6 +162,18 @@ In the search field, type “My Agile Privacy”. Click Install, then Activate.
 12. Help Desk: guides and answers for every setting
 
 == Changelog ==
+
+= 3.4.2
+* Support for four additional US state privacy laws: Alabama, Florida, Louisiana and Oklahoma
+* Branded logo support: with the "Big and Branded" banner size, your own logo can replace the My Agile Privacy® logo
+* Improved Global Privacy Control support
+* Policy revision for stronger compliance with US state privacy laws, with support for the Opt-out Archive and for the "Do Not Sell or Share", "Your Privacy Choices", "Limit the Use" and "Other U.S. State Privacy Choices" links
+* Updated IAB TCF support with geolocation and US state privacy laws
+* Improved compatibility with OptimizePress 3
+* Cookie Policy: the cookie list shows the personal data categories of each catalog service
+* Easier navigation in the Policy Assistant
+* Accessibility improvements
+* Optimizations and bug fixes
 
 = 3.4.1
 * Consent Statistics now recognize bots, automated programs that visit the site such as search engines, SEO tools, AI crawlers and automated browsers: the page opens on “People” and keeps bots out of the rates, and the new “Traffic” menu shows them apart (“Bots”) or together with people (“All traffic”). The numbers change compared with the days before the update.

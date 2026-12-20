@@ -69,12 +69,12 @@ final class MAP_Advanced_Trigger {
         $blocker = $installer->auto_install_blocker();
 
         if ( '' === $blocker ) {
-            // fresh data may change the verdict: nothing left to install, or no package at all
+            // fresh data may change the outcome
             if ( ! $refreshed && self::refresh_package_data() ) {
                 return self::run( true, $url );
             }
 
-            // a link the refresh has just changed is trusted, whatever the local clock says
+            // a link just refreshed is used as is
             $ttl = ( $refreshed && $url !== $url_before ) ? null : map_advanced_download_url_ttl( $url );
 
             if ( null !== $ttl && $ttl < 60 ) {
@@ -101,8 +101,7 @@ final class MAP_Advanced_Trigger {
     }
 
     /**
-     * Syncs when the stored package URL is about to expire or says nothing. Returns true when a sync
-     * was attempted: the server may not have answered, and the caller checks the URL again.
+     * Refreshes the stored package data when needed; true when a sync was attempted.
      *
      * @return bool
      */
@@ -113,12 +112,6 @@ final class MAP_Advanced_Trigger {
             return false;
         }
 
-        // the scheduled sync leaves multilingual sites alone, and so does this one
-        if ( defined( 'DOING_CRON' ) && DOING_CRON && MyAgilePrivacy::check_if_multilang_enabled() ) {
-            return false;
-        }
-
-        // one attempt per window: a sync that dies half way must not start again on every page
         if ( get_transient( 'map_adv_refresh_attempt' ) ) {
             return false;
         }
@@ -134,7 +127,7 @@ final class MAP_Advanced_Trigger {
         try {
             $admin = new MyAgilePrivacyAdmin( MAP_PLUGIN_NAME, MAP_PLUGIN_VERSION, null );
 
-            // another request is syncing: not an attempt, and the next page may try again
+            // another request is syncing
             if ( 'busy' === $admin->triggered_do_cron_sync() ) {
                 delete_transient( 'map_adv_refresh_attempt' );
 
@@ -177,7 +170,7 @@ final class MAP_Advanced_Trigger {
 
         $url = map_advanced_get_download_url();
 
-        // a link the refresh has just changed is trusted, whatever the local clock says
+        // a link just refreshed is used as is
         if ( $url !== $before ) {
             return $url;
         }
@@ -450,6 +443,7 @@ function map_advanced_cron_maintenance() {
 
     if ( ! defined( 'DOING_CRON' ) || ! DOING_CRON ) { return; }
 
+    map_call_advanced_prune_optout_archive();
     map_call_advanced_stats_migrate_schedule( 'cron' );
 }
 
@@ -468,14 +462,7 @@ function map_advanced_screen_maintenance() {
 // ── State reconciliation ─────────────────────────────────────────────────────
 
 /**
- * Keeps the stored state consistent with the current entitlement: closes a
- * split test left running, and applies the retention policy to the collected
- * rows, which outlive the feature that produced them.
- * Also records that a split test was applied.
- * Signed-in requests only: admin_init also fires for logged-out admin-ajax
- * callers, and the closing path clears third-party page caches.
- * No capability check on purpose, or a site whose editors never hold
- * manage_options would never reconcile.
+ * Keeps the stored state consistent: split test and retention.
  */
 function map_reconcile_advanced_state() {
     if ( ! is_user_logged_in() ) { return; }
@@ -486,6 +473,10 @@ function map_reconcile_advanced_state() {
 
     if ( function_exists( 'map_call_advanced_prune_stats' ) ) {
         map_call_advanced_prune_stats();
+    }
+
+    if ( function_exists( 'map_call_advanced_prune_optout_archive' ) ) {
+        map_call_advanced_prune_optout_archive();
     }
 
     if ( function_exists( 'map_call_advanced_mark_ab_applied' ) ) {
@@ -507,7 +498,7 @@ function map_advanced_install_error_message( $err_msg ) {
 }
 
 /**
- * Notice action that downloads the package, or none while the license carries no package.
+ * Notice action that downloads the package, when there is one.
  */
 function map_advanced_download_actions() {
     if ( '' === map_advanced_get_download_url() ) {
@@ -569,8 +560,7 @@ function map_sync_advanced_state_notice() {
     $error_opt = get_option( MAP_PLUGIN_ADVANCED_INSTALL_ERROR, array() );
     $had_error = is_array( $error_opt ) && ! empty( $error_opt['timestamp'] );
 
-    // Installed since the error by other means, by hand for instance: the error no longer holds,
-    // and run() below activates it if needed.
+    // Installed since the error by other means.
     if ( $had_error && $installer->is_advanced_installed() && $local_adv === map_advanced_get_remote_version() ) {
         delete_option( MAP_PLUGIN_ADVANCED_INSTALL_ERROR );
         $manager->remove( 'map_advanced_state' );
@@ -613,7 +603,7 @@ function map_sync_advanced_state_notice() {
             'message' => $e->getMessage(),
         );
     } catch ( Error $e ) {
-        // PHP 7+ only: a TypeError inside the sync would otherwise skip the 24 hour wait
+        // PHP 7+ only
         $result = array(
             'success' => false,
             'action'  => 'error',
@@ -622,7 +612,6 @@ function map_sync_advanced_state_notice() {
         );
     }
 
-    // A link still unusable after a refresh: the next attempt window, three times, then the 24 hour wait.
     if ( isset( $result['code'] ) && 'stale_url' === $result['code'] ) {
         $failures = (int) get_transient( 'map_adv_stale_count' );
 
@@ -639,7 +628,7 @@ function map_sync_advanced_state_notice() {
         delete_transient( 'map_adv_stale_count' );
     }
 
-    // Data not ready, possibly after the refresh inside run(): nothing to record.
+    // Data not ready: nothing to record.
     if ( isset( $result['code'] ) && in_array( $result['code'], array( 'not_authorized', 'missing_url', 'missing_version' ), true ) ) {
         $manager->remove( 'map_advanced_state' );
         return;

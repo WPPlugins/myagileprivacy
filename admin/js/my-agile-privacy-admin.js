@@ -383,6 +383,42 @@
 
 							e.preventDefault();
 							var $this = $( this );
+
+							// the form skips native validation: a field in a hidden tab would block the save silently
+							$this.find( 'input[required]' ).each( function(){
+
+								if( $.trim( this.value ) === '' ) this.value = '';
+							});
+
+							var map_invalid_field = $this.find( 'input, select, textarea' ).filter( function(){
+
+								return typeof this.checkValidity === 'function' && !this.checkValidity();
+							}).get( 0 );
+
+							if( map_invalid_field )
+							{
+								var map_report_invalid = function(){
+
+									map_invalid_field.focus();
+									map_invalid_field.reportValidity();
+								};
+
+								var $map_invalid_pane = $( map_invalid_field ).closest( '.tab-pane' );
+								var map_invalid_tab = $map_invalid_pane.length ? $( '[data-bs-target="#' + $map_invalid_pane.attr( 'id' ) + '"]', $my_agile_privacy_backend ).get( 0 ) : null;
+
+								if( map_invalid_tab && !$map_invalid_pane.hasClass( 'active' ) )
+								{
+									map_invalid_tab.addEventListener( 'shown.bs.tab', map_report_invalid, { once: true } );
+									bootstrap.Tab.getOrCreateInstance( map_invalid_tab ).show();
+								}
+								else
+								{
+									map_report_invalid();
+								}
+
+								return;
+							}
+
 							var data = $this.serialize();
 							var url = $this.attr( 'action' );
 
@@ -558,13 +594,17 @@
 									{
 										map_pupup_notify.warning( map_settings_warning_text );
 									}
-									else if( !!data?.sync_busy_message )
+									else if( !!data?.sync_busy_message || !!data?.consent_reset_failed_message )
 									{
-										map_pupup_notify.warning( data.sync_busy_message );
+										map_pupup_notify.warning( data.sync_busy_message || data.consent_reset_failed_message );
 									}
 									else if( !!data?.ab_locked_message )
 									{
 										map_pupup_notify.warning( data.ab_locked_message );
+									}
+									else if( !!data?.banner_image?.message )
+									{
+										map_pupup_notify.warning( data.banner_image.message );
 									}
 									else
 									{
@@ -807,11 +847,7 @@
 							}
 						});
 
-						/* A pending license code must be submitted before moving on: the wizard
-						   state is computed server-side, so leaving the step would show it stale.
-						   A dedicated button shows up next to the field, and the step headers are
-						   disabled meanwhile: a disabled button emits no click at all, so the
-						   collapse data-api never fires. */
+						// a pending license code is submitted before leaving the step
 						var $map_license_save_wrapper = $( '.map-license-save-wrapper', $my_agile_privacy_backend );
 						var $map_step_buttons = $( '#settingsAccordion .accordion-button', $my_agile_privacy_backend );
 
@@ -997,6 +1033,13 @@
 						let currentStep = 1;
 						const totalSteps = 6;
 
+						// menu of the steps: saved percentage and step, highest step of this visit, save in progress
+						let mapWizardSavedPercent = Math.max( 0, Math.min( 100, parseInt( $( '#policy_completion_percentage' ).val(), 10 ) || 0 ) );
+						let mapWizardSavedStep = Math.round( mapWizardSavedPercent * totalSteps / 100 );
+						let mapWizardMaxStep = 1;
+						let mapWizardSaving = false;
+						let mapWizardSayTimer = null;
+
 						// Read regulation_config (support both local scope and window)
 						let cfg = {};
 
@@ -1025,7 +1068,7 @@
 
 							if( baseLocation == 'us' )
 							{
-								cfg?.usa_sub_list.forEach( ( value, index ) => {
+								( Array.isArray( cfg?.usa_sub_list ) ? cfg.usa_sub_list : [] ).forEach( ( value, index ) => {
 									set.add( value );
 								});
 							}
@@ -1055,8 +1098,7 @@
 							return { baseLocation, customerLocation, values: Array.from( set ) };
 						}
 
-						// Hides all .regulation_wrapper and the error message, then shows matching wrappers
-						// If nothing is shown, reveals .regulation_wrapper_error_message
+						// Hides all .regulation_wrapper, then shows the matching ones or the error message
 						function applyRegulationConfig()
 						{
 							const $w = $my_agile_privacy_backend;
@@ -1065,7 +1107,7 @@
 							$w.find( '.regulation_wrapper, .regulation_wrapper_error_message' ).addClass( 'displayNone' );
 
 							// Collect values and normalize to lowercase
-							const { values } = collectSelectedAreas();
+							const { values, baseLocation } = collectSelectedAreas();
 							const valueSet = new Set( values.map( v => String( v ).toLowerCase() ) );
 
 							//console.log( valueSet );
@@ -1080,19 +1122,15 @@
 								const list = Array.isArray( cfg[listKey] ) ? cfg[listKey] : [];
 								const listLC = list.map( x => String( x ).toLowerCase() );
 
-								//for site_and_policy_settings[customer_area_eu] selection
+								// the GDPR card follows the EU among the countries or the location, as mapGdprSeat() reads it
 								if( listKey == 'gdpr_like_list' )
 								{
-									const hasUEMatch = valueSet.has( 'eu' );
-
-									if( hasUEMatch )
+									if( valueSet.has( 'eu' ) || mapGdprSeat( baseLocation, listLC ) )
 									{
-										const regulationKey = 'regulation_gdpr_like';
-										toShowSet.add( regulationKey );
-
-										//console.log( listKey );
-										//console.log( regulationKey );
+										toShowSet.add( 'regulation_gdpr_like' );
 									}
+
+									return;
 								}
 
 								const hasMatch = listLC.some( code => valueSet.has( code ) );
@@ -1101,9 +1139,6 @@
 								{
 									const regulationKey = 'regulation_' + listKey.replace(/_list$/, '' );
 									toShowSet.add( regulationKey );
-
-									//console.log( listKey );
-									//console.log( regulationKey );
 								}
 
 							});
@@ -1129,7 +1164,279 @@
 								$w.find( '.regulation_wrapper_error_message' ).removeClass( 'displayNone' );
 							}
 
+							mapStep2Refresh();
 							mapPeRefresh();
+							mapUsqRefresh();
+						}
+
+						//step 2: the boxes below the cards, the national cards open by location, the row without regulations
+						const $mapStep2 = $( '#step-2', $my_agile_privacy_backend );
+						const mapStep2Pa = $mapStep2.attr( 'data-map-pa' ) === '1';
+						const mapStep2BoxKeys = { us: 'us_no_state_law' };
+						const mapStep2Eea = ( $mapStep2.attr( 'data-map-eea' ) || '' ).split( ',' ).filter( Boolean );
+						let mapGdprTicked = $( '#regulation_gdpr_like', $mapStep2 ).prop( 'checked' ) === true;
+						let mapStep2NoneShown = null;
+						let mapStep2Missing = '';
+
+						//true when the location shows the GDPR card
+						function mapGdprSeat( base, listLC )
+						{
+							if( !base || listLC.indexOf( base ) === -1 ) return false;
+							if( !mapStep2Pa || mapGdprTicked || base === 'sm' || mapStep2Eea.indexOf( base ) !== -1 ) return true;
+
+							return ![ 'gdpr_gb_list', 'lpd_list', 'lgpd_list', 'pipeda_list' ].some( function( k ){
+								return Array.isArray( cfg[ k ] ) && cfg[ k ].map( x => String( x ).toLowerCase() ).indexOf( base ) !== -1;
+							});
+						}
+
+						//the card of the law of the location, empty when the location has none
+						function mapStep2SeatCard()
+						{
+							const base = mapStep2Base();
+							let key = '';
+
+							if( base === 'sm' || mapStep2Eea.indexOf( base ) !== -1 ) key = 'regulation_gdpr_like';
+							else if( base === 'br' ) key = 'regulation_lgpd';
+							else if( base === 'ch' ) key = 'regulation_lpd';
+							else if( base === 'ca' ) key = 'regulation_pipeda';
+							else if( base === 'gb' ) key = mapStep2Pa ? 'regulation_gdpr_gb' : 'regulation_gdpr_like';
+
+							return key ? $mapStep2.find( '.regulation_wrapper[data-regulation="' + key + '"]' ) : $();
+						}
+
+						function mapStep2Base()
+						{
+							return ( ( $( '#base_location', $mapStep2 ).val() || '' ) + '' ).trim().toLowerCase();
+						}
+
+						//mirror of MyAgilePrivacyRegulationHelper::isUsAreaSelected()
+						function mapUsAudience()
+						{
+							if( mapStep2Base() === 'us' ) return true;
+							if( ( $( '#customer_location', $mapStep2 ).val() || '' ) === 'my_country' ) return false;
+
+							return $mapStep2.find( ':checkbox[name^="site_and_policy_settings[customer_area_"]' ).filter( function(){
+								const m = /^site_and_policy_settings\[customer_area_([^\]]+)\]$/.exec( this.name || '' );
+								return !!m && [ 'eu', 'gb', 'us', 'ch', 'ca', 'br' ].indexOf( m[1] ) === -1 && this.checked;
+							}).length > 0;
+						}
+
+						function mapStep2Shown( el )
+						{
+							return !$( el ).closest( '.displayNone' ).length;
+						}
+
+						//the checkbox of a card that the owner can tick now
+						function mapStep2Checkable( $wrapper )
+						{
+							const $box = $wrapper.find( '.card-footer input[type="checkbox"]' );
+
+							return mapStep2Shown( $wrapper ) && $box.length && !$box.prop( 'disabled' ) && !$box.closest( '.d-none' ).length;
+						}
+
+						function mapStep2Wrappers()
+						{
+							return $mapStep2.find( '.regulation_wrapper' ).filter( function(){ return mapStep2Shown( this ); } );
+						}
+
+						//which box is offered: 'us' or ''
+						function mapStep2BoxCode()
+						{
+							const base = mapStep2Base();
+
+							if( base === 'us' || ( ( base === 'unsupported' || mapStep2Pa ) && mapUsAudience() ) )
+							{
+								return mapStep2Wrappers().filter( '[data-map-prof]' ).length ? 'us' : '';
+							}
+
+							return '';
+						}
+
+						//the cards a box excludes
+						function mapStep2BoxCards( code )
+						{
+							return ( code === 'us' ) ? mapStep2Wrappers().filter( '[data-map-prof]' ) : $();
+						}
+
+						function mapStep2Say( text )
+						{
+							const $live = $( '#map_step2_live', $mapStep2 );
+
+							$live.text( '' );
+							window.setTimeout( function(){ $live.text( text ); }, 50 );
+						}
+
+						function mapStep2Refresh()
+						{
+							if( !$mapStep2.length ) return;
+
+							const base = mapStep2Base();
+
+							// national cards that can be ticked
+							$mapStep2.find( '.regulation_wrapper[data-map-seat]' ).each( function(){
+								const $wrapper = $( this );
+								const open = mapStep2Pa || $wrapper.attr( 'data-map-seat' ) === base;
+
+								$wrapper.find( '.policy-card' ).attr( 'data-clickable', open ? 'true' : 'false' );
+								$wrapper.find( '.card-footer .styled_radio' ).toggleClass( 'd-none', !open );
+								$wrapper.find( '.forbiddenWarning' ).toggleClass( 'd-none', open );
+							});
+
+							const code = mapStep2BoxCode();
+
+							$mapStep2.find( '.map-step2-box' ).each( function(){
+								$( this ).toggleClass( 'displayNone', $( this ).attr( 'data-map-box' ) !== code );
+							});
+
+							// the line on small businesses is not for the "Other" location
+							const $usMore = $( '#us_no_state_law_more', $mapStep2 );
+							const usMore = ( code === 'us' && base !== 'unsupported' );
+
+							$usMore.toggleClass( 'displayNone', !usMore );
+							$( '#us_no_state_law', $mapStep2 ).attr( 'aria-describedby', 'us_no_state_law_help' + ( usMore ? ' us_no_state_law_more' : '' ) + ' us_no_state_law_still' );
+
+							const $shown = mapStep2Wrappers();
+							const checkable = $shown.filter( function(){ return mapStep2Checkable( $( this ) ); } ).length > 0;
+							const none = ( base === 'unsupported' && !checkable && !code );
+
+							$( '#map_step2_none', $mapStep2 ).toggleClass( 'displayNone', !none );
+							$( '#map_step2_cards_intro', $mapStep2 ).toggleClass( 'displayNone', !$shown.length );
+
+							// the guide link above the cards, only while the country list that carries it is closed
+							const countriesOpen = ( $( '#customer_location', $mapStep2 ).val() || '' ) === 'select_countries';
+							$( '#map_step2_us_guide', $mapStep2 ).toggleClass( 'displayNone', !( !countriesOpen && mapUsAudience() && $shown.filter( '[data-map-prof]' ).length > 0 ) );
+
+							if( mapStep2NoneShown !== null && none && !mapStep2NoneShown )
+							{
+								mapStep2Say( $( '#map_step2_none', $mapStep2 ).text() );
+							}
+
+							mapStep2NoneShown = none;
+						}
+
+						//a ticked box clears the cards it excludes, a ticked card clears the box
+						$mapStep2.on( 'change', 'input[data-map-box-check]', function(){
+
+							if( !this.checked ) return;
+
+							const code = $( this ).attr( 'data-map-box-check' );
+							let cleared = 0;
+
+							mapStep2BoxCards( code ).each( function(){
+								const $wrapper = $( this );
+								const $card = $wrapper.find( '.card-footer input[type="checkbox"]' );
+
+								if( mapStep2Checkable( $wrapper ) && $card.prop( 'checked' ) )
+								{
+									$card.prop( 'checked', false );
+									cleared++;
+								}
+							});
+
+							if( cleared )
+							{
+								applyRegulationConfig();
+								mapStep2Say( map_step2_txt[ code + '_off' ] || '' );
+							}
+						});
+
+						$mapStep2.on( 'change', '.regulation_wrapper .card-footer input[type="checkbox"]', function(){
+
+							if( !this.checked ) return;
+
+							if( this.id === 'regulation_gdpr_like' ) mapGdprTicked = true;
+
+							const code = mapStep2BoxCode();
+							const $box = code ? $( '#' + mapStep2BoxKeys[ code ], $mapStep2 ) : $();
+
+							if( $box.prop( 'checked' ) && mapStep2BoxCards( code ).filter( $( this ).closest( '.regulation_wrapper' ) ).length )
+							{
+								$box.prop( 'checked', false );
+								mapStep2Say( map_step2_txt.box_off );
+							}
+						});
+
+						//a box saved together with its law: the law is kept, once the step is shown
+						function mapStep2Reconcile()
+						{
+							const code = mapStep2BoxCode();
+							const $box = code ? $( '#' + mapStep2BoxKeys[ code ], $mapStep2 ) : $();
+
+							if( !mapStep2Pa || !$box.prop( 'checked' ) ) return;
+
+							const both = mapStep2BoxCards( code ).filter( function(){
+								return mapStep2Checkable( $( this ) ) && $( this ).find( '.card-footer input[type="checkbox"]' ).prop( 'checked' );
+							}).length > 0;
+
+							if( both )
+							{
+								$box.prop( 'checked', false );
+								mapStep2Say( map_step2_txt.box_off );
+							}
+						}
+
+						//step 2 regulations: '' when the step can be left, otherwise the message to show
+						function mapStep2RegulationsMessage()
+						{
+							const base = mapStep2Base();
+							const $shown = mapStep2Wrappers();
+							const code = mapStep2BoxCode();
+							const $box = code ? $( '#' + mapStep2BoxKeys[ code ], $mapStep2 ) : $();
+							const ticked = function(){ return mapStep2Checkable( $( this ) ) && $( this ).find( '.card-footer input[type="checkbox"]' ).prop( 'checked' ); };
+							const $seat = mapStep2SeatCard();
+
+							if( $seat.length && mapStep2Checkable( $seat ) && !$seat.filter( ticked ).length ) return 'seat_' + $seat.attr( 'data-regulation' );
+
+							if( $shown.filter( ticked ).length ) return '';
+
+							if( $box.prop( 'checked' ) )
+							{
+								if( code !== 'us' || base === 'us' ) return '';
+
+								const otherOpen = $shown.not( '[data-map-prof]' ).filter( function(){ return mapStep2Checkable( $( this ) ); } ).length > 0;
+
+								return otherOpen ? 'other' : '';
+							}
+
+							if( !$( '#map_step2_none', $mapStep2 ).hasClass( 'displayNone' ) ) return '';
+
+							return ( code && ( base === 'us' || base === 'unsupported' ) ) ? 'box' : 'plain';
+						}
+
+						//leaving step 2: message of the regulations, title of the first section to complete, announcement and focus
+						function mapStep2CheckLeave( validSoFar )
+						{
+							const variant = mapStep2RegulationsMessage();
+							const $regMsg = $( '#map_step2_regulations_msg', $mapStep2 );
+							const $countriesMsg = $( '#map_step2_countries_msg', $mapStep2 );
+
+							$regMsg.toggleClass( 'displayNone', !variant );
+							$regMsg.children( '[data-map-msg]' ).each( function(){
+								$( this ).toggleClass( 'displayNone', $( this ).attr( 'data-map-msg' ) !== variant );
+							});
+
+							const sections = [
+								{ title: '#map_step2_location_title', bad: $( '#base_location', $mapStep2 ).hasClass( 'is-invalid' ), focus: $( '#base_location', $mapStep2 ) },
+								{ title: '#map_step2_audience_title', bad: $( '#customer_location', $mapStep2 ).hasClass( 'is-invalid' ) || ( $countriesMsg.length > 0 && mapStep2Shown( $countriesMsg[0] ) ), focus: $( '#customer_location', $mapStep2 ).hasClass( 'is-invalid' ) ? $( '#customer_location', $mapStep2 ) : $mapStep2.find( '.map_customer_countries_wrapper input[type="checkbox"]' ).first() },
+								{ title: '#map_step2_regulations_title', bad: !!variant, focus: ( variant.indexOf( 'seat_' ) === 0 ) ? mapStep2SeatCard().find( '.card-footer input[type="checkbox"]' ) : $mapStep2.find( '.regulation_wrapper, .map-step2-box' ).filter( function(){ return mapStep2Shown( this ); } ).find( 'input[type="checkbox"]:not(:disabled)' ).filter( function(){ return !$( this ).closest( '.d-none' ).length; } ).first() },
+							];
+							const first = sections.filter( function( s ){ return s.bad; } )[0];
+
+							mapStep2Missing = first ? $.trim( $( first.title, $mapStep2 ).text() ) : '';
+
+							if( !first ) return validSoFar;
+
+							const said = [];
+
+							if( $countriesMsg.length && mapStep2Shown( $countriesMsg[0] ) ) said.push( $.trim( $countriesMsg.text() ) );
+							if( variant ) said.push( $.trim( $regMsg.children( '[data-map-msg="' + variant + '"]' ).text() ) );
+
+							if( said.length ) mapStep2Say( said.join( ' ' ) );
+
+							if( first.focus && first.focus.length ) first.focus.trigger( 'focus' );
+							else $( first.title, $mapStep2 ).trigger( 'focus' );
+
+							return false;
 						}
 
 						// Wizard navigation functions
@@ -1143,21 +1450,13 @@
 							// Show current step
 							$( '#step-' + currentStep, $my_agile_privacy_backend ).addClass( 'active' );
 
-							// Update progress bar
-							const progressPercent = ( currentStep / totalSteps ) * 100;
+							// Update progress bar: the saved percentage changes only with a save
+							const progressPercent = Math.min( 100, ( currentStep / totalSteps ) * 100 );
 							$( '#map_policy_assistant_progress-bar' ).css( 'width', progressPercent + '%' );
 
-							// Update hidden input with completion percentage only if it's higher than saved value
-							const currentSavedPercent = parseInt( $( '#policy_completion_percentage' ).val() ) || 0;
-
-							if( currentSavedPercent > 100 )
+							if( currentStep <= totalSteps )
 							{
-								currentSavedPercent = 100;
-							}
-
-							if( progressPercent > currentSavedPercent )
-							{
-								$( '#policy_completion_percentage' ).val( progressPercent );
+								mapWizardMaxStep = Math.max( mapWizardMaxStep, currentStep );
 							}
 
 							// Update step indicators
@@ -1199,8 +1498,7 @@
 								$( '.map-wizard-finish-btn', $my_agile_privacy_backend ).addClass(' displayNone' );
 							}
 
-							// Show "Save and Complete" button only if wizard was completed (100%) and not on completion step
-							// Read the actual saved percentage from PHP data, not from the input field
+							// saved percentage, not the one of the input field
 							const actualSavedPercent = 0;
 
 							// Show button only if actual saved percentage is 100% and not on completion step
@@ -1213,14 +1511,22 @@
 								$( '.map-wizard-save-complete-btn', $my_agile_privacy_backend ).addClass(' displayNone' );
 							}
 
-							// the requirements confirmation holds for one pass through step 4
-							if( currentStep === 4 && mapPeLastStep !== 4 )
+							if( currentStep === 2 && mapPeLastStep !== 2 )
 							{
-								mapPeResetConfirm();
+								mapStep2Reconcile();
+							}
+
+							// back in step 5 the kept answers follow the saved values again
+							if( currentStep === 5 && mapPeLastStep !== 5 )
+							{
+								mapUsqHooked = {};
 							}
 
 							mapPeLastStep = currentStep;
 							mapPeRefresh();
+							mapUsqRefresh();
+							mapWizardSayClear();
+							mapWizardNavRefresh();
 						}
 
 						//validation func
@@ -1235,15 +1541,23 @@
 								.each( function() {
 
 								var $elem = $( this );
+								var value = $elem.val();
+								var empty = ( typeof value === 'string' ) ? $.trim( value ) === '' : !value;
 
-								if( !$elem.val() )
+								// the company name needs visible text, not only tags, entities or spaces
+								if( !empty && this.id === 'identity_name' )
+								{
+									empty = mapUsqNameEmpty( value );
+								}
+
+								if( empty )
 								{
 									isValid = false;
-									$elem.addClass( 'is-invalid' );
+									$elem.addClass( 'is-invalid' ).attr( 'aria-invalid', 'true' );
 								}
 								else
 								{
-									$elem.removeClass( 'is-invalid' );
+									$elem.removeClass( 'is-invalid' ).removeAttr( 'aria-invalid' );
 								}
 							});
 
@@ -1279,6 +1593,12 @@
 							//console.log( groupsMap );
 
 							var keys = Object.keys( groupsMap );
+
+							if( currentStep === 2 )
+							{
+								keys = keys.filter( function( g ){ return g !== 'map_regulation'; } );
+							}
+
 							for( var k = 0; k < keys.length; k++ )
 							{
 								var val = keys[k];
@@ -1303,9 +1623,19 @@
 								}
 							}
 
+							if( currentStep === 2 && !mapStep2CheckLeave( isValid ) )
+							{
+								isValid = false;
+							}
+
 							mapPeBlocked = false;
 
 							if( currentStep === 4 && !mapPeCheckLeave() )
+							{
+								isValid = false;
+							}
+
+							if( currentStep === 5 && !mapUsqCheckLeave() )
 							{
 								isValid = false;
 							}
@@ -1315,17 +1645,40 @@
 							return isValid;
 						}
 
-						//save function
-						function saveStepData( callback )
+						//save function: arrival is the step the save leads to, quiet skips the popup of a saved step
+						function saveStepData( arrival, quiet )
 						{
 							var $form = $( '#map_policy_assistant_form' );
 
 							$( '#last_update_timestamp' ).val( Math.floor( Date.now() / 1000 ) );
 
+							// the percentage rises with the save, never above 100 and never below the saved value
+							var percentSent = Math.min( 100, Math.max( mapWizardSavedPercent, Math.floor( ( arrival - 1 ) * 100 / totalSteps ) ) );
+
+							$( '#policy_completion_percentage' ).val( percentSent );
+
+							// fields computed from the page state, never from the visible boxes alone
+							var peSent = mapPeSignatureField();
+
+							$( '#map_pe_signature', $form ).val( peSent );
+							// the step the save leaves
+							$( '#map_wizard_step', $form ).val( currentStep );
+							mapUsqRefresh();
+
 							var data = $form.serialize();
 							var url = $form.attr( 'action' );
 
 							$( '.map_wait' ).fadeIn();
+
+							mapWizardSaving = true;
+							$( '#map_wizard_nav', $my_agile_privacy_backend ).attr( 'aria-busy', 'true' );
+
+							const failed = function( text )
+							{
+								mapWizardSaveEnd();
+								$( '#policy_completion_percentage' ).val( mapWizardSavedPercent );
+								mapWizardSay( text, 100 );
+							};
 
 							return $.ajax({
 								url: url,
@@ -1335,23 +1688,59 @@
 								{
 									$( '.map_wait' ).fadeOut();
 
-									if( response.success )
+									if( response && response.success )
 									{
-										map_pupup_notify.success( map_settings_step_saved_text );
+										mapWizardSaveEnd();
+										mapWizardSavedPercent = percentSent;
+										mapWizardSavedStep = Math.max( mapWizardSavedStep, Math.min( arrival, totalSteps + 1 ) - 1 );
 
-										if( callback )
+										// the page now holds the saved values
+										mapPeConfirmedSignature = peSent;
+
+										// another signature saved: the server wrote another date than the printed one
+										if( peSent !== mapPePrintedSignature )
 										{
-											callback();
+											mapPePrintedDateValid = false;
+										}
+
+										$form.find( 'input[type="radio"], input[type="checkbox"]' ).each( function(){
+											this.defaultChecked = this.checked;
+										});
+
+										if( typeof response.ccpa_optout_confirmed === 'boolean' )
+										{
+											mapUsqTickSet = ( typeof response.ccpa_optout_confirmed_set === 'string' ) ? response.ccpa_optout_confirmed_set : '';
+
+											if( !response.ccpa_optout_confirmed )
+											{
+												$( '#site_features_ccpa_optout_confirmed', $mapUsqStep ).prop( 'checked', false );
+											}
+										}
+
+										mapPeRefresh();
+										mapUsqRefresh();
+										mapWizardNavRefresh();
+
+										// the banner text for the browser signal changed: the files served outside WordPress follow
+										if( response.gpc_variant_changed === true )
+										{
+											document.dispatchEvent( new CustomEvent( 'myagileprivacy_admin_settings_saved', { detail : response } ) );
+										}
+
+										if( !quiet )
+										{
+											map_pupup_notify.success( map_settings_step_saved_text );
 										}
 									}
 									else
 									{
-										map_pupup_notify.error( map_settings_error_message_text );
+										failed( map_settings_error_message_text );
 									}
 								},
 								error: function()
 								{
-									map_pupup_notify.error( map_settings_connection_error );
+									$( '.map_wait' ).fadeOut();
+									failed( map_settings_connection_error );
 								}
 							});
 						}
@@ -1361,7 +1750,14 @@
 						const $mapPeConfirm = $( '#map_pe_confirm', $my_agile_privacy_backend );
 						const $mapPeStatus = $( '#map_pe_status', $my_agile_privacy_backend );
 						const mapPeModalEl = document.getElementById( 'map_pe_texts_modal' );
-						let mapPeSignature = null;
+						const mapPeHash = $( '#map_pe_requirements', $mapPeStep ).attr( 'data-map-pe-hash' ) || '';
+						//confirmed signature: changed only by the owner's tick and by a save
+						let mapPeConfirmedSignature = $mapPeStep.attr( 'data-map-pe-signature' ) || '';
+						//signature the printed date refers to, and whether that date still holds after the saves of this visit
+						const mapPePrintedSignature = mapPeConfirmedSignature;
+						let mapPePrintedDateValid = true;
+						//true while step 2 shows a saved value the page cannot read, until the owner changes something
+						let mapPeStep2Broken = false;
 						let mapPeLastStep = null;
 						let mapPeOpener = null;
 						let mapPeBlocked = false;
@@ -1400,10 +1796,25 @@
 							};
 						}
 
-						function mapPeResetConfirm()
+						//signature of the requirements shown now: fingerprint of the texts and the five states
+						function mapPeCurrentSignature( s )
 						{
-							$mapPeConfirm.prop( 'checked', false );
-							$mapPeStatus.text( '' );
+							return [ mapPeHash ].concat( [ s.effTrack, s.effClicks, s.effService, s.account, s.uk ].map( function( on ){ return on ? '1' : '0'; } ) ).join( '|' );
+						}
+
+						//value of the hidden signature field, as the next save sends it
+						function mapPeSignatureField()
+						{
+							const s = mapPeState();
+							const pa = $mapPeStep.attr( 'data-map-pa' ) === '1';
+							const current = mapPeCurrentSignature( s );
+
+							if( !pa || mapPeStep2Broken )
+							{
+								return mapPeConfirmedSignature;
+							}
+
+							return ( s.showReq && mapPeConfirmedSignature === current ) ? current : '';
 						}
 
 						function mapPeRefresh()
@@ -1414,14 +1825,13 @@
 							}
 
 							const s = mapPeState();
-							const signature = [ s.effTrack, s.effClicks, s.effService, s.account, s.uk ].join( '|' );
+							const confirmed = s.showReq && mapPeConfirmedSignature !== '' && mapPeConfirmedSignature === mapPeCurrentSignature( s );
+							const $on = $( '#map_pe_confirmed_on', $mapPeStep );
+							const showOn = confirmed && $on.length > 0 && mapPePrintedDateValid && mapPeConfirmedSignature === mapPePrintedSignature;
 
-							if( mapPeSignature !== null && signature !== mapPeSignature )
-							{
-								mapPeResetConfirm();
-							}
-
-							mapPeSignature = signature;
+							$mapPeConfirm.prop( 'checked', confirmed );
+							$on.toggleClass( 'displayNone', !showOn );
+							mapUsqDescribe( $mapPeConfirm, 'map_pe_confirmed_on', showOn );
 
 							$( '#map_pe_row_tracking', $mapPeStep ).toggleClass( 'displayNone', !( s.newsletter && s.reg ) );
 							$( '#map_pe_row_clicks', $mapPeStep ).toggleClass( 'displayNone', !( s.newsletter && s.reg && s.track ) );
@@ -1481,14 +1891,37 @@
 							}
 						});
 
-						$mapPeStep.on( 'change', 'input', function(){
+						$mapPeStep.on( 'change', 'input', function( e ){
 
-							if( this === $mapPeConfirm.get( 0 ) && this.checked )
+							if( this === $mapPeConfirm.get( 0 ) )
 							{
-								$mapPeStatus.text( '' );
+								mapPeConfirmedSignature = this.checked ? mapPeCurrentSignature( mapPeState() ) : '';
+
+								if( this.checked )
+								{
+									$mapPeStatus.text( '' );
+								}
+							}
+
+							// a change of the owner on an element of the signature: the state can be read again
+							if( e.originalEvent )
+							{
+								mapPeStep2Broken = false;
 							}
 
 							mapPeRefresh();
+						});
+
+						// a saved location or audience the menus cannot show
+						mapPeStep2Broken = ( ( $( '#base_location', $my_agile_privacy_backend ).val() || '' ) === '' && ( $mapPeStep.attr( 'data-map-pe-base' ) || '' ) !== '' ) ||
+							( ( $( '#customer_location', $my_agile_privacy_backend ).val() || '' ) === '' && ( $mapPeStep.attr( 'data-map-pe-audience' ) || '' ) !== '' );
+
+						$( '#step-2', $my_agile_privacy_backend ).on( 'change', ':input', function( e ){
+
+							if( e.originalEvent )
+							{
+								mapPeStep2Broken = false;
+							}
 						});
 
 						if( mapPeModalEl && window.bootstrap && bootstrap.Modal )
@@ -1577,6 +2010,1054 @@
 							});
 						}
 
+						//US state questions in step 5: visibility, linked answers, required answers
+						const $mapUsqStep = $( '#step-5', $my_agile_privacy_backend );
+						//answers a law or a gate can take away: MyAgilePrivacyRegulationHelper::MAP_US_GATED_ANSWERS, printed by the view
+						let mapUsqGated = {};
+						let mapUsqUoom = [];
+
+						try
+						{
+							mapUsqGated = JSON.parse( $mapUsqStep.attr( 'data-map-gated' ) || '{}' ) || {};
+							mapUsqUoom = JSON.parse( $mapUsqStep.attr( 'data-map-uoom' ) || '[]' ) || [];
+						}
+						catch( e ) {}
+
+						//links the confirmation box was ticked for: the saved set, changed only by a tick and by a save
+						let mapUsqTickSet = $mapUsqStep.attr( 'data-map-optout-set' ) || '';
+						//answers kept on screen during this visit of step 5
+						let mapUsqHooked = {};
+
+						function mapUsqAnswer( key )
+						{
+							const $checked = $mapUsqStep.find( 'input[type="radio"][name="site_and_policy_settings[' + key + ']"]:checked' );
+
+							return $checked.length ? $checked.val() : '';
+						}
+
+						//the answer as saved: the radio checked when the page was built or at the last save
+						function mapUsqSavedAnswer( key )
+						{
+							const $saved = $mapUsqStep.find( 'input[type="radio"][name="site_and_policy_settings[' + key + ']"]' ).filter( function(){ return this.defaultChecked; } );
+
+							return $saved.length ? $saved.val() : '';
+						}
+
+						//true when one of the selected US regulations asks the answer
+						function mapUsqAsked( laws, selected )
+						{
+							return selected.some( function( reg ){
+								return laws.indexOf( reg ) !== -1 || laws.indexOf( 'us' ) !== -1 || ( reg !== 'ccpa' && laws.indexOf( 'us_other' ) !== -1 );
+							});
+						}
+
+						//same rule as MyAgilePrivacyRegulationHelper::isUsGatedAskedByBox(), on the raw answers
+						function mapUsqAskedByBox( row, saved )
+						{
+							if( !Array.isArray( row.box_yes ) || !row.box_yes.length )
+							{
+								return false;
+							}
+
+							const pa = $mapUsqStep.attr( 'data-map-pa' ) === '1';
+
+							if( !pa || ( !Object.keys( mapUsqUsSelected() ).length && !mapUsAudience() ) )
+							{
+								return false;
+							}
+
+							return row.box_yes.every( function( key ){ return ( saved ? mapUsqSavedAnswer( key ) : mapUsqAnswer( key ) ) === 'yes'; } );
+						}
+
+						//same states as MyAgilePrivacyRegulationHelper::getUsGatedAnswer(): 'yes', 'no', 'not_applicable', 'unknown'
+						function mapUsqEffective( key, ignoreLaws, saved )
+						{
+							const row = mapUsqGated[ key ];
+
+							if( !row || !Array.isArray( row.laws ) )
+							{
+								return 'not_applicable';
+							}
+
+							if( !ignoreLaws && !mapUsqAsked( row.laws, Object.keys( mapUsqUsSelected() ) ) && !mapUsqAskedByBox( row, saved ) )
+							{
+								return 'not_applicable';
+							}
+
+							let gate = 'yes';
+
+							if( row.gate === 'us_sensitive_use' )
+							{
+								gate = mapUsqSensitiveUseGate( saved );
+							}
+							else if( row.gate )
+							{
+								gate = mapUsqEffective( row.gate, ignoreLaws, saved );
+							}
+
+							if( gate === 'no' )
+							{
+								return 'no';
+							}
+
+							if( gate !== 'yes' )
+							{
+								return gate === 'not_applicable' ? 'not_applicable' : 'unknown';
+							}
+
+							const value = saved ? mapUsqSavedAnswer( key ) : mapUsqAnswer( key );
+
+							return value === '' ? 'unknown' : value;
+						}
+
+						//same rule as MyAgilePrivacyRegulationHelper::getUsSensitiveUseGate()
+						function mapUsqSensitiveUseGate( saved )
+						{
+							const sensitive = saved ? mapUsqSavedAnswer( 'us_sensitive' ) : mapUsqAnswer( 'us_sensitive' );
+							const box = document.getElementById( 'site_features_sensitive_data' );
+							const ticked = !!box && ( saved ? box.defaultChecked : box.checked );
+
+							if( sensitive === 'yes' || ticked || mapUsqEffective( 'tdpsa_sells_sensitive', true, saved ) === 'yes' || mapUsqEffective( 'tdpsa_sells_biometric', true, saved ) === 'yes' )
+							{
+								return 'yes';
+							}
+
+							return sensitive === 'no' ? 'no' : 'unknown';
+						}
+
+						//true when the gate of an answer is open, whatever the laws
+						function mapUsqGateOpen( key )
+						{
+							const row = mapUsqGated[ key ];
+
+							if( !row || !row.gate )
+							{
+								return true;
+							}
+
+							return ( row.gate === 'us_sensitive_use' ? mapUsqSensitiveUseGate( false ) : mapUsqEffective( row.gate, true ) ) === 'yes';
+						}
+
+						//given: a "yes" or a "no", also behind a gate closed by the owner
+						function mapUsqGiven( state )
+						{
+							return state === 'yes' || state === 'no';
+						}
+
+						//same rule as MyAgilePrivacyRegulationHelper::isCcpaMinors16Counted(), on the saved radios
+						function mapUsqMinors16Counted()
+						{
+							return mapUsqSavedAnswer( 'ccpa_minors16' ) === 'yes' &&
+								( mapUsqSavedAnswer( 'ccpa_sells' ) === 'yes' || ( mapUsqSavedAnswer( 'ccpa_shares' ) === 'yes' && mapUsqSavedAnswer( 'us_ads_gate' ) !== 'no' ) );
+						}
+
+						//answers kept on screen without their law: same rule as MyAgilePrivacyRegulationHelper::getUsKeptAnswers()
+						function mapUsqKept( box )
+						{
+							const selected = mapUsqUsSelected();
+							const kept = {};
+
+							[ 'ccpa_sensitive_beyond', 'tdpsa_sells_sensitive', 'tdpsa_sells_biometric' ].forEach( function( key ){
+								kept[ key ] = box && mapUsqEffective( key ) === 'not_applicable' && mapUsqEffective( key, true, true ) === 'yes';
+							});
+
+							kept.ccpa_minors16 = box && !selected.hasOwnProperty( 'ccpa' ) && mapUsqMinors16Counted();
+
+							return kept;
+						}
+
+						//kept answers shown now: the saved rule, or a "yes" of this visit while its gate stays open
+						function mapUsqKeptShown( box )
+						{
+							const kept = mapUsqKept( box );
+							const shown = {};
+
+							Object.keys( kept ).forEach( function( key ){
+
+								const notAsked = box && ( key === 'ccpa_minors16' ? !mapPeRegulationSelected( 'regulation_ccpa' ) : mapUsqEffective( key ) === 'not_applicable' );
+								const gateOpen = key === 'ccpa_minors16' || mapUsqGateOpen( key );
+
+								if( notAsked && ( kept[ key ] || ( key !== 'ccpa_minors16' && mapUsqEffective( key, true ) === 'yes' ) ) )
+								{
+									mapUsqHooked[ key ] = true;
+								}
+
+								shown[ key ] = notAsked && !!mapUsqHooked[ key ] && gateOpen;
+							});
+
+							return shown;
+						}
+
+						function mapUsqChecked( id )
+						{
+							return $( '#' + id, $my_agile_privacy_backend ).is( ':checked' );
+						}
+
+						//adds or removes an id in the description of an element
+						function mapUsqDescribe( $el, id, on )
+						{
+							const ids = ( $el.attr( 'aria-describedby' ) || '' ).split( ' ' ).filter( function( x ){ return x && x !== id; } );
+
+							if( on )
+							{
+								ids.push( id );
+							}
+
+							if( ids.length )
+							{
+								$el.attr( 'aria-describedby', ids.join( ' ' ) );
+							}
+							else
+							{
+								$el.removeAttr( 'aria-describedby' );
+							}
+						}
+
+						//true when a US state is among the areas of the site audience
+						function mapUsqInAudience( area )
+						{
+							if( mapStep2Base() === 'us' )
+							{
+								return true;
+							}
+
+							return ( $( '#customer_location', $my_agile_privacy_backend ).val() || '' ) !== 'my_country' &&
+								$my_agile_privacy_backend.find( 'input[type="checkbox"][name="site_and_policy_settings[customer_area_' + area + ']"]' ).is( ':checked' );
+						}
+
+						//the US switch of the geolocation cards of step 2 that leaves US visitors without preventive blocking: 'force', 'keep' or ''
+						function mapUsqUsNoBlockBy()
+						{
+							const $keep = $my_agile_privacy_backend.find( '.mapgeo-keep-toggle[data-region="us"]' );
+							const $force = $my_agile_privacy_backend.find( '.mapgeo-force-toggle[data-region="us"]' );
+
+							if( $force.length > 0 && $force.is( ':checked' ) )
+							{
+								return 'force';
+							}
+
+							return ( $keep.length > 0 && !$keep.is( ':checked' ) ) ? 'keep' : '';
+						}
+
+						//true when US visitors get no preventive blocking, as the geolocation cards of step 2 show it
+						function mapUsqUsNoBlock()
+						{
+							return mapUsqUsNoBlockBy() !== '';
+						}
+
+						//same rule as MyAgilePrivacyRegulationHelper::isUsMinorsAsked()
+						function mapUsqKidsAsked( sens )
+						{
+							return sens.box && ( mapUsqChecked( 'site_features_minors_data' ) || sens.child.u13 );
+						}
+
+						//same rule as MyAgilePrivacyRegulationHelper::getUsMinorsSource()
+						function mapUsqKidsSource( sens )
+						{
+							const value = mapUsqAnswer( 'us_minors_source' );
+
+							return ( ( value === 'by_parent' || value === 'directed' ) && mapUsqKidsAsked( sens ) ) ? value : '';
+						}
+
+						//true where the policies use the United States frame: location us and no law of the GDPR kind
+						function mapUsqUsFrame()
+						{
+							const pa = $mapUsqStep.attr( 'data-map-pa' ) === '1';
+
+							return mapStep2Base() === 'us' && !( mapPeRegulationSelected( 'regulation_gdpr_like' ) ||
+								( pa && [ 'regulation_gdpr_gb', 'regulation_lpd', 'regulation_lgpd' ].some( mapPeRegulationSelected ) ) );
+						}
+
+						//announcement of an answer removed by the last change
+						let mapUsqPendingSay = '';
+
+						//true when every link of a set is within a signature
+						function mapUsqSetWithin( set, signature )
+						{
+							if( !set || !signature )
+							{
+								return false;
+							}
+
+							const signed = signature.split( ',' );
+
+							return set.split( ',' ).every( function( code ){ return signed.indexOf( code ) !== -1; } );
+						}
+
+						//links shown in the list of the confirmation box at the last refresh
+						let mapUsqLastSet = '';
+						let mapUsqFirstRefresh = true;
+						const mapUsqPrintedChecked = $( '#site_features_ccpa_optout_confirmed', $mapUsqStep ).prop( 'checked' );
+
+						function mapUsqRefresh()
+						{
+							if( !$mapUsqStep.length )
+							{
+								return;
+							}
+
+							const pa = $mapUsqStep.attr( 'data-map-pa' ) === '1';
+							const adv = $mapUsqStep.attr( 'data-map-adv' ) === '1';
+							const usKeys = Object.keys( mapUsqUsSelected() );
+							const usBox = pa && usKeys.length > 0;
+							const ca = pa && usKeys.indexOf( 'ccpa' ) !== -1;
+							const sells = mapUsqAnswer( 'ccpa_sells' ) === 'yes';
+							const adsGate = mapUsqEffective( 'us_ads_gate' );
+							const shares = mapUsqEffective( 'ccpa_shares' ) === 'yes';
+							const ads = mapUsqEffective( 'us_targeted_ads' );
+							const sens = mapUsqSensAnswers();
+							const kept = mapUsqKeptShown( sens.box );
+							const bands = [ 'u13', '13_15', '16_17' ].some( function( b ){ return mapUsqChecked( 'site_features_us_child_' + b ); } );
+
+							// section 1: the transfer mechanisms only with the GDPR or a law of the same kind
+							$( '#map_usq_transfer_mechanisms', $my_agile_privacy_backend ).toggleClass( 'displayNone', ![ 'regulation_gdpr_like', 'regulation_gdpr_gb', 'regulation_lpd', 'regulation_lgpd' ].some( mapPeRegulationSelected ) );
+
+							// section 2
+							const adsMismatch = usBox && adsGate === 'no' && mapUsqChecked( 'site_features_advertising' );
+							const profByLaw = usBox && mapUsqUsHas( 'prof' );
+							const profShown = profByLaw || ca;
+
+							// the sale question also without laws, for the US audience (sens.box); the rest of the section only with a law
+							$( '#map_usq_s2', $mapUsqStep ).toggleClass( 'displayNone', !( sens.box || kept.ccpa_minors16 ) );
+							$( '#map_usq_disclaimer', $mapUsqStep ).toggleClass( 'displayNone', !usBox );
+							$( '#map_usq_sells_row', $mapUsqStep ).toggleClass( 'displayNone', !sens.box );
+							$( '#map_usq_ads_gate_row', $mapUsqStep ).toggleClass( 'displayNone', !usBox );
+							$( '#map_usq_ads_mismatch', $mapUsqStep ).toggleClass( 'displayNone', !adsMismatch );
+							mapUsqDescribe( $( '#us_ads_gate_group', $mapUsqStep ), 'map_usq_ads_mismatch', adsMismatch );
+							$( '#map_usq_ads_details', $mapUsqStep ).toggleClass( 'displayNone', !( usBox && adsGate === 'yes' ) );
+							$( '#map_usq_shares_row', $mapUsqStep ).toggleClass( 'displayNone', !ca );
+							$( '#map_usq_ads_row', $mapUsqStep ).toggleClass( 'displayNone', !( usBox && ads !== 'not_applicable' ) );
+							$( '#map_usq_minors_row', $mapUsqStep ).toggleClass( 'displayNone', !( ( ca && ( sells || shares ) ) || kept.ccpa_minors16 ) );
+							const minorsYes = mapUsqAnswer( 'ccpa_minors16' ) === 'yes';
+							$( '#map_usq_minors_note', $mapUsqStep ).toggleClass( 'displayNone', !minorsYes );
+							mapUsqDescribe( $( '#ccpa_minors16_group', $mapUsqStep ), 'map_usq_minors_note', minorsYes );
+							// minors under the Delaware law: the regulation selected and an age group under 18 ticked
+							const deMinors = pa && usKeys.indexOf( 'dpdpa' ) !== -1 && bands;
+							$( '#map_usq_de_minors', $mapUsqStep ).toggleClass( 'displayNone', !deMinors );
+							mapUsqDescribe( $( '#map_usq_sens_child', $mapUsqStep ), 'map_usq_de_minors', deMinors );
+							// the purpose of a sale or sharing, as the CCPA section states it
+							const purposeWarn = ca && ( sells || shares ) && mapUsqComplete( 'ccpa' );
+							$( '#map_usq_sale_purpose', $mapUsqStep ).toggleClass( 'displayNone', !purposeWarn );
+							mapUsqDescribe( $( '#ccpa_sells_group', $mapUsqStep ), 'map_usq_sale_purpose', purposeWarn && sells );
+							mapUsqDescribe( $( '#ccpa_shares_group', $mapUsqStep ), 'map_usq_sale_purpose', purposeWarn && shares );
+							$( '#map_usq_inferences_row', $mapUsqStep ).toggleClass( 'displayNone', !ca );
+
+							// the sale of inferences: California as a law, a sale or a sharing, and the inferences box ticked
+							const infSoldShown = ca && ( sells || shares ) && mapUsqChecked( 'site_features_ccpa_inferences' );
+							$( '#map_usq_inf_sold_row', $mapUsqStep ).toggleClass( 'displayNone', !infSoldShown );
+
+							if( !infSoldShown )
+							{
+								mapUsqClearError( $( '#ccpa_inferences_sold_group', $mapUsqStep ) );
+							}
+
+							$( '#map_usq_cats_row', $mapUsqStep ).toggleClass( 'displayNone', !ca );
+							$( '#map_usq_prof_row', $mapUsqStep ).toggleClass( 'displayNone', !profShown );
+
+							const admtYes = ca && mapUsqAnswer( 'us_profiling' ) === 'yes';
+							const admtWarn = admtYes && mapUsqComplete( 'ccpa' );
+							$( '#map_usq_admt_warn', $mapUsqStep ).toggleClass( 'displayNone', !admtWarn );
+							mapUsqDescribe( $( '#us_profiling_group', $mapUsqStep ), 'map_usq_admt_warn', admtWarn );
+
+							// the opt-out form address: optional, an error on the field when written and not accepted
+							const admtUrlRaw = ( $( '#ccpa_admt_form_url', $mapUsqStep ).val() || '' ).replace( /^[ \t\n\r\0\x0B]+|[ \t\n\r\0\x0B]+$/g, '' );
+							const admtUrlInvalid = admtYes && admtUrlRaw !== '' && mapUsqRequestUrl( admtUrlRaw ) === '';
+							$( '#map_usq_admt_form_row', $mapUsqStep ).toggleClass( 'displayNone', !admtYes );
+							$( '#map_usq_admt_form_invalid', $mapUsqStep ).toggleClass( 'displayNone', !admtUrlInvalid );
+							$( '#ccpa_admt_form_url', $mapUsqStep ).attr( 'aria-invalid', admtUrlInvalid ? 'true' : null );
+							mapUsqDescribe( $( '#ccpa_admt_form_url', $mapUsqStep ), 'map_usq_admt_form_invalid', admtUrlInvalid );
+
+							// section 3
+							const saleAsked = mapUsqEffective( 'tdpsa_sells_sensitive' );
+							const saleShown = pa && saleAsked !== 'not_applicable';
+							const saleLaw = pa && !!mapUsqGated.tdpsa_sells_sensitive && mapUsqAsked( mapUsqGated.tdpsa_sells_sensitive.laws, usKeys );
+							const saleYes = saleAsked === 'yes';
+							const saleSensitive = saleYes || mapUsqEffective( 'tdpsa_sells_biometric' ) === 'yes';
+							const njmdLaw = mapPeRegulationSelected( 'regulation_njdpa' ) || mapPeRegulationSelected( 'regulation_modpa' );
+							const njmd = njmdLaw || mapUsqInAudience( 'new_jersey' ) || mapUsqInAudience( 'maryland' );
+							const njmdShown = pa && saleSensitive && njmd;
+							const njmdSells = njmdShown && mapUsqAnswer( 'njmd_sale_excluded' ) === 'no';
+
+							$( '#map_usq_beyond_row', $mapUsqStep ).toggleClass( 'displayNone', !( ( ca && mapUsqSensitiveUseGate( false ) === 'yes' ) || kept.ccpa_sensitive_beyond ) );
+							$( '#map_usq_tdpsa', $mapUsqStep ).toggleClass( 'displayNone', !( saleShown || kept.tdpsa_sells_sensitive || kept.tdpsa_sells_biometric ) );
+							$( '#tdpsa_sells_sensitive_group .map-usq-tip', $mapUsqStep ).toggleClass( 'displayNone', !saleLaw );
+							$( '#map_usq_bio_row', $mapUsqStep ).toggleClass( 'displayNone', !( ( saleShown && saleYes ) || kept.tdpsa_sells_biometric ) );
+							$( '#map_usq_njmd_row', $mapUsqStep ).toggleClass( 'displayNone', !njmdShown );
+							$( '#map_usq_sale_njmd', $mapUsqStep ).toggleClass( 'displayNone', !njmdShown || njmdSells );
+							$( '#map_usq_sale_njmd_sell', $mapUsqStep ).toggleClass( 'displayNone', !njmdSells );
+							mapUsqDescribe( $( '#njmd_sale_excluded_group', $mapUsqStep ), 'map_usq_sale_njmd_sell', njmdSells );
+
+							// required only with New Jersey or Maryland as a law, where the answer changes the policy
+							const $njmdQ = $( '#njmd_sale_excluded_group', $mapUsqStep );
+
+							if( $njmdQ.length && $njmdQ.hasClass( 'map-usq-q' ) !== njmdLaw )
+							{
+								$njmdQ.toggleClass( 'map-usq-q', njmdLaw ).toggleClass( 'map-usq-qo', !njmdLaw ).attr( 'aria-required', njmdLaw ? 'true' : 'false' );
+
+								if( !njmdLaw )
+								{
+									mapUsqClearError( $njmdQ );
+								}
+							}
+							$( '#map_usq_sale_fdbr', $mapUsqStep ).toggleClass( 'displayNone', !( pa && saleYes ) );
+							$( '#map_usq_sale_consent', $mapUsqStep ).toggleClass( 'displayNone', !( pa && saleYes ) );
+							$( '#map_usq_d7', $mapUsqStep ).toggleClass( 'displayNone', !( pa && usKeys.length === 0 && mapUsAudience() && ( sells || sens.sensitive === 'yes' || bands ) ) );
+							$( '#map_usq_banner_recall', $mapUsqStep ).toggleClass( 'displayNone', !( sens.box && mapUsAudience() && mapUsqUsNoBlock() &&
+								( mapUsqChecked( 'site_features_advertising' ) || mapUsqChecked( 'site_features_minors_data' ) || sens.sensitive === 'yes' || bands ) ) );
+
+							// at most one of the two warnings, the one of the US switch in use in step 2
+							const usNoBlockBy = ( sens.sensitive === 'yes' && ( sens.mode === 'ban' || sens.mode === 'consent' ) ) ? mapUsqUsNoBlockBy() : '';
+
+							[ [ 'map_usq_us_noblock_keep', 'keep' ], [ 'map_usq_us_noblock_force', 'force' ] ].forEach( function( item ){
+
+								$( '#' + item[0], $mapUsqStep ).toggleClass( 'displayNone', usNoBlockBy !== item[1] );
+								mapUsqDescribe( $( '#us_sensitive_group', $mapUsqStep ), item[0], usNoBlockBy === item[1] );
+							});
+
+							// children under 13: asked with the minors box of step 4 or under 13, required with under 13
+							const $kids = $( '#us_minors_source_group', $mapUsqStep );
+							const kidsU13 = sens.child.u13;
+							const kidsShown = mapUsqKidsAsked( sens );
+							const kidsRequired = kidsShown && kidsU13;
+
+							if( kidsU13 && mapUsqChecked( 'us_minors_source_none' ) )
+							{
+								$( '#us_minors_source_none', $mapUsqStep ).prop( 'checked', false );
+
+								if( mapUsqInChange )
+								{
+									mapUsqPendingSay = $kids.attr( 'data-map-removed' ) || '';
+								}
+							}
+
+							$( '#map_usq_kids_row', $mapUsqStep ).toggleClass( 'displayNone', !kidsShown );
+							$( '#us_minors_source_none_row', $mapUsqStep ).toggleClass( 'displayNone', kidsU13 );
+
+							if( $kids.hasClass( 'map-usq-q' ) !== kidsRequired )
+							{
+								$kids.toggleClass( 'map-usq-q', kidsRequired ).toggleClass( 'map-usq-qo', !kidsRequired ).attr( 'aria-required', kidsRequired ? 'true' : 'false' );
+
+								if( !kidsRequired )
+								{
+									mapUsqClearError( $kids );
+								}
+							}
+
+							$( '#map_usq_kids_a8', $mapUsqStep ).toggleClass( 'displayNone', mapUsqKidsSource( sens ) !== 'directed' );
+
+							// kept answers: not required, with the line that explains them
+							[ 'ccpa_sensitive_beyond', 'tdpsa_sells_sensitive', 'tdpsa_sells_biometric', 'ccpa_minors16' ].forEach( function( key ){
+
+								const $group = $( '#' + key + '_group', $mapUsqStep );
+								const common = kept[ key ] && key !== 'ccpa_minors16' && sens.laws;
+								const neutral = kept[ key ] && !common;
+
+								$group.toggleClass( 'map-usq-kept', kept[ key ] ).attr( 'aria-required', kept[ key ] ? 'false' : 'true' );
+								$( '#' + key + '_kept_common', $mapUsqStep ).toggleClass( 'displayNone', !common );
+								$( '#' + key + '_kept_neutral', $mapUsqStep ).toggleClass( 'displayNone', !neutral );
+								mapUsqDescribe( $group, key + '_kept_common', common );
+								mapUsqDescribe( $group, key + '_kept_neutral', neutral );
+							});
+
+							// section 4: Colorado only while the consent after an opt-out lacks a prerequisite; Connecticut behind its gate
+							const cpaNameMissing = mapUsqNameEmpty( $( '#identity_name', $my_agile_privacy_backend ).val() );
+							const cpaPolicyMissing = $( '#map_usq_cpa', $mapUsqStep ).attr( 'data-map-cpa-policy' ) === '1';
+							const cpaShown = pa && mapPeRegulationSelected( 'regulation_cpa' ) && ( cpaNameMissing || cpaPolicyMissing );
+							const ctShown = pa && usKeys.indexOf( 'ctdpa' ) !== -1;
+
+							$( '#map_usq_cpa', $mapUsqStep ).toggleClass( 'displayNone', !cpaShown );
+							$( '#map_usq_cpa_name_row', $mapUsqStep ).toggleClass( 'displayNone', !cpaNameMissing );
+							$( '#map_usq_cpa_policy_missing', $mapUsqStep ).toggleClass( 'displayNone', !cpaPolicyMissing );
+							$( '#map_usq_ctdpa', $mapUsqStep ).toggleClass( 'displayNone', !ctShown );
+							$( '#map_usq_ctdpa_details', $mapUsqStep ).toggleClass( 'displayNone', !( ctShown && mapUsqEffective( 'ctdpa_llm_gate' ) === 'yes' ) );
+							// California and the 45 days
+							const contentShown = mapUsAudience();
+							const replyShown = mapUsqUsFrame();
+
+							$( '#map_usq_content_row', $mapUsqStep ).toggleClass( 'displayNone', !contentShown );
+							$( '#map_usq_content_a16', $mapUsqStep ).toggleClass( 'displayNone', mapUsqAnswer( 'us_minors_content' ) !== 'yes' );
+							$( '#map_usq_reply_row', $mapUsqStep ).toggleClass( 'displayNone', !replyShown );
+
+							// request methods: California or Louisiana as a law; the number only for California with "no"
+							const reqCa = pa && mapPeRegulationSelected( 'regulation_ccpa' );
+							const reqLa = pa && mapPeRegulationSelected( 'regulation_ldpa' );
+							const reqShown = reqCa || reqLa;
+							const reqOnline = mapUsqAnswer( 'ccpa_online_only' );
+							const reqTelShown = reqCa && reqOnline === 'no';
+							const reqUrlRaw = ( $( '#ccpa_request_url', $mapUsqStep ).val() || '' ).replace( /^[ \t\n\r\0\x0B]+|[ \t\n\r\0\x0B]+$/g, '' );
+							const reqUrlMissing = mapUsqRequestUrl( reqUrlRaw ) === '';
+							const reqUrlInvalid = reqShown && reqUrlRaw !== '' && reqUrlMissing;
+							const reqTelMissing = mapUsqTollFree( $( '#ccpa_toll_free', $mapUsqStep ).val() ) === '';
+							let reqUrlWarn = '';
+
+							if( reqUrlMissing )
+							{
+								reqUrlWarn = ( reqCa && reqOnline === 'no' ) ? 'map_usq_req_url_now' : ( ( reqLa && reqOnline === 'no' ) ? 'map_usq_req_url_site' : ( ( reqCa && reqOnline === 'yes' ) ? 'map_usq_req_url_online' : '' ) );
+							}
+
+							$( '#map_usq_req', $mapUsqStep ).toggleClass( 'displayNone', !reqShown );
+							$( '#map_usq_req_tel_row', $mapUsqStep ).toggleClass( 'displayNone', !reqTelShown );
+
+							// the question is required only with the block shown, as the New Jersey and Maryland one
+							if( !reqShown )
+							{
+								mapUsqClearError( $( '#ccpa_online_only_group', $mapUsqStep ) );
+							}
+
+							// an address written and not accepted: an error on the field, not a block on leaving the step
+							$( '#map_usq_req_url_invalid', $mapUsqStep ).toggleClass( 'displayNone', !reqUrlInvalid );
+							$( '#ccpa_request_url', $mapUsqStep ).attr( 'aria-invalid', reqUrlInvalid ? 'true' : null );
+							mapUsqDescribe( $( '#ccpa_request_url', $mapUsqStep ), 'map_usq_req_url_invalid', reqUrlInvalid );
+
+							[ 'map_usq_req_url_now', 'map_usq_req_url_online', 'map_usq_req_url_site' ].forEach( function( id ){
+
+								$( '#' + id, $mapUsqStep ).toggleClass( 'displayNone', reqUrlWarn !== id );
+								mapUsqDescribe( $( '#ccpa_request_url', $mapUsqStep ), id, reqUrlWarn === id );
+							});
+
+							$( '#map_usq_req_tel_missing', $mapUsqStep ).toggleClass( 'displayNone', !( reqTelShown && reqTelMissing ) );
+							mapUsqDescribe( $( '#ccpa_toll_free', $mapUsqStep ), 'map_usq_req_tel_missing', reqTelShown && reqTelMissing );
+
+							$( '#map_usq_s4', $mapUsqStep ).toggleClass( 'displayNone', !( cpaShown || ctShown || contentShown || replyShown || reqShown ) );
+
+							// section 5: tools the answers declare, counting only the states whose answers are complete
+							const caComplete = mapUsqComplete( 'ccpa' );
+							const otherComplete = usKeys.some( function( k ){ return k !== 'ccpa' && mapUsqComplete( k ); } );
+							const otherSale = otherComplete && mapUsqGiven( ads ) && mapUsqAnswer( 'ccpa_sells' ) !== '' && ( ads === 'yes' || sells );
+							const caSale = ca && ( sells || shares );
+							const nSale = pa && otherSale && !caSale && ( !ca || caComplete );
+							const beyond = mapUsqEffective( 'ccpa_sensitive_beyond' );
+							const limitAnswered = ca && ( beyond === 'yes' || ( beyond === 'unknown' && caComplete && mapUsqSensitiveUseGate( false ) === 'yes' ) );
+							const limitByMinors = caSale && caComplete && mapUsqAnswer( 'ccpa_minors16' ) === 'yes';
+							const limitDeclared = limitAnswered || limitByMinors;
+							const profDeclared = profByLaw && mapUsqAnswer( 'us_profiling' ) === 'yes' && mapUsqUsHas( 'prof', true );
+							const otherStates = ca && ( otherSale || profDeclared );
+							const choices = !caSale && ( nSale || profDeclared );
+							const toolsDeclared = caSale || nSale || limitDeclared || profDeclared;
+							const codes = [];
+
+							if( !( ca && !caComplete ) )
+							{
+								if( caSale )
+								{
+									codes.push( 'dns' );
+
+									if( otherStates )
+									{
+										codes.push( 'other' );
+									}
+								}
+								else if( choices )
+								{
+									codes.push( 'choices' );
+								}
+
+								if( limitDeclared )
+								{
+									codes.push( 'limit' );
+								}
+							}
+
+							const set = codes.join( ',' );
+							const $confirm = $( '#site_features_ccpa_optout_confirmed', $mapUsqStep );
+
+							mapUsqLastSet = set;
+
+							// the box shows the confirmation only while the links listed now are within the ticked ones
+							if( pa )
+							{
+								if( mapUsqFirstRefresh && !mapUsqPrintedChecked && mapUsqSetWithin( set, mapUsqTickSet ) )
+								{
+									mapUsqTickSet = '';
+								}
+
+								$confirm.prop( 'checked', mapUsqSetWithin( set, mapUsqTickSet ) );
+								$( '#map_usq_optout_tick', $mapUsqStep ).val( mapUsqTickSet );
+							}
+
+							mapUsqFirstRefresh = false;
+
+							const optoutConfirmed = $confirm.is( ':checked' );
+							// same rule as MyAgilePrivacyRegulationHelper::isCcpaLimitPending(): the other links stay confirmed, the right to limit waits for the tick
+							const limitPending = pa && limitByMinors && !limitAnswered && mapUsqTickSet.split( ',' ).indexOf( 'limit' ) === -1 &&
+								mapUsqSetWithin( codes.filter( function( code ){ return code !== 'limit'; } ).join( ',' ), mapUsqTickSet );
+							const anyUoom = usKeys.some( function( k ){ return mapUsqUoom.indexOf( k ) !== -1; } );
+
+							[ 'dns', 'other', 'choices', 'limit' ].forEach( function( code ){
+								$( '#map_usq_optout_item_' + code, $mapUsqStep ).toggleClass( 'displayNone', codes.indexOf( code ) === -1 );
+							});
+
+							$( '#map_usq_optout_item_gpc', $mapUsqStep ).toggleClass( 'displayNone', !( nSale && !anyUoom && adv ) );
+							$( '#map_usq_optout_confirm_row', $mapUsqStep ).toggleClass( 'displayNone', pa && set === '' );
+							$( '#map_usq_tools', $mapUsqStep ).toggleClass( 'displayNone', !toolsDeclared );
+							$( '#map_usq_ca_incomplete', $mapUsqStep ).toggleClass( 'displayNone', !ca || caComplete );
+							$( '#map_usq_optout_menu_sale', $mapUsqStep ).toggleClass( 'displayNone', !( caSale && !otherStates ) );
+							$( '#map_usq_optout_menu_other_states', $mapUsqStep ).toggleClass( 'displayNone', !( caSale && otherStates ) );
+							$( '#map_usq_optout_menu_choices', $mapUsqStep ).toggleClass( 'displayNone', !choices );
+							$( '#map_usq_optout_menu_limit', $mapUsqStep ).toggleClass( 'displayNone', !limitDeclared || limitPending );
+
+							// opt-out tools section
+							$( '#map_usq_tools_adv', $mapUsqStep ).toggleClass( 'displayNone', !adv );
+							$( '#map_usq_adv_off', $mapUsqStep ).toggleClass( 'displayNone', adv );
+							$( '#map_usq_optout_unconfirmed', $mapUsqStep ).toggleClass( 'displayNone', !adv || optoutConfirmed || limitPending || set === '' );
+							$( '#map_usq_optout_menu', $mapUsqStep ).toggleClass( 'displayNone', !adv || !( optoutConfirmed || limitPending ) || ( ca && !caComplete ) );
+							$( '#map_usq_limit_manual', $mapUsqStep ).toggleClass( 'displayNone', !( ( limitDeclared && !( adv && caComplete ) ) || limitPending ) );
+
+							mapUsqSensRefresh();
+						}
+
+						//US sensitive data: options in the order of the regulation helper
+						const $mapUsqSens = $( '#map_usq_sensitive', $mapUsqStep );
+						const mapUsqSensOptions = {
+							child: [ 'u13', '13_15', '16_17' ]
+						};
+						let mapUsqInChange = false;
+
+						//selected US regulations with their sensitive data regime
+						function mapUsqUsSelected()
+						{
+							const selected = {};
+
+							$my_agile_privacy_backend.find( '.regulation_wrapper[data-map-sens]' ).each( function(){
+
+								const regKey = $( this ).attr( 'data-regulation' ) || '';
+
+								if( mapPeRegulationSelected( regKey ) )
+								{
+									selected[ regKey.replace( /^regulation_/, '' ) ] = $( this ).attr( 'data-map-sens' );
+								}
+							});
+
+							return selected;
+						}
+
+						//true when a selected US regulation has the capability, for example 'prof'; with complete, only one whose answers are complete
+						function mapUsqUsHas( cap, complete )
+						{
+							let found = false;
+
+							$my_agile_privacy_backend.find( '.regulation_wrapper[data-map-' + cap + '="1"]' ).each( function(){
+
+								const regKey = $( this ).attr( 'data-regulation' ) || '';
+
+								if( mapPeRegulationSelected( regKey ) && ( !complete || mapUsqComplete( regKey.replace( /^regulation_/, '' ) ) ) )
+								{
+									found = true;
+								}
+							});
+
+							return found;
+						}
+
+						//true when the answers asked for the regulation are given: same rules as MyAgilePrivacyRegulationHelper::isRegulationComplete()
+						function mapUsqComplete( key )
+						{
+							if( key === 'ccpa' )
+							{
+								const caSells = mapUsqAnswer( 'ccpa_sells' );
+								const caShares = mapUsqEffective( 'ccpa_shares' );
+
+								// without an answer the use beyond the permitted purposes counts only behind an open gate
+								if( caSells === '' || !mapUsqGiven( caShares ) || ( !mapUsqGiven( mapUsqEffective( 'ccpa_sensitive_beyond' ) ) && mapUsqSensitiveUseGate( false ) !== 'yes' ) )
+								{
+									return false;
+								}
+
+								return !( ( caSells === 'yes' || caShares === 'yes' ) && mapUsqAnswer( 'ccpa_minors16' ) === '' );
+							}
+
+							if( key === 'ctdpa' )
+							{
+								return mapUsqGiven( mapUsqEffective( 'ctdpa_llm_collects' ) ) && mapUsqGiven( mapUsqEffective( 'ctdpa_llm_uses' ) ) && mapUsqGiven( mapUsqEffective( 'ctdpa_llm_sells' ) );
+							}
+
+							if( mapUsqGated.tdpsa_sells_sensitive && mapUsqGated.tdpsa_sells_sensitive.laws.indexOf( key ) !== -1 )
+							{
+								return mapUsqGiven( mapUsqEffective( 'tdpsa_sells_sensitive' ) ) && mapUsqGiven( mapUsqEffective( 'tdpsa_sells_biometric' ) );
+							}
+
+							return true;
+						}
+
+						//same rule as MyAgilePrivacyRegulationHelper::sanitiseRequestUrl(): the address kept, or ''
+						function mapUsqRequestUrl( value )
+						{
+							let url = ( typeof value === 'string' ) ? value.replace( /^[ \t\n\r\0\x0B]+|[ \t\n\r\0\x0B]+$/g, '' ) : '';
+
+							if( url === '' || new TextEncoder().encode( url ).length > 2000 )
+							{
+								return '';
+							}
+
+							if( !/^[a-z][a-z0-9+.-]*:\/\//i.test( url ) && /^[^ \t\n\v\f\r\/:?#@]+\.[^ \t\n\v\f\r\/:?#@]+(:[0-9]{1,5})?([\/?#]|$)/.test( url ) )
+							{
+								url = 'https://' + url;
+							}
+
+							if( !/^https?:\/\/[^ \t\n\v\f\r<>"'`\\]+$/i.test( url ) || /^https?:\/\/[^\/?#]*[@\[]/i.test( url ) )
+							{
+								return '';
+							}
+
+							// the characters esc_url_raw() takes away
+							url = url.replace( /[\x00-\x7f]/g, function( c ){ return /[a-z0-9\-~+_.?#=!&;,\/:%@$|*'()\[\]]/i.test( c ) ? c : ''; } );
+
+							while( /%0[da]/i.test( url ) )
+							{
+								url = url.replace( /%0[da]/gi, '' );
+							}
+
+							url = url.split( ';//' ).join( '://' ).replace( /^https?:/i, function( s ){ return s.toLowerCase(); } ).replace( /\[/g, '%5B' ).replace( /\]/g, '%5D' );
+
+							const host = url.match( /^https?:\/\/([^\/?#]+)/i );
+							const labels = host ? host[1].replace( /:[0-9]{1,5}$/, '' ).replace( /\.$/, '' ).split( '.' ) : [];
+
+							return ( labels.length >= 2 && labels.every( function( label ){ return /^(?:[a-z0-9]|[^\x00-\x7f])(?:(?:[a-z0-9_-]|[^\x00-\x7f])*(?:[a-z0-9]|[^\x00-\x7f]))?$/i.test( label ); } ) ) ? url : '';
+						}
+
+						//same rule as MyAgilePrivacyRegulationHelper::sanitiseTollFree(): the number kept, or ''
+						function mapUsqTollFree( value )
+						{
+							const number = ( typeof value === 'string' ) ? value.replace( / +/g, ' ' ).replace( /^[ \t\n\r\0\x0B]+|[ \t\n\r\0\x0B]+$/g, '' ) : '';
+
+							if( number.length > 30 || !/^\+?[0-9(][0-9 ().-]*[0-9]$/.test( number ) )
+							{
+								return '';
+							}
+
+							const digits = number.replace( /[^0-9]/g, '' ).length;
+
+							return ( digits >= 10 && digits <= 15 ) ? number : '';
+						}
+
+						//true when a company name has no visible text: same idea as MyAgilePrivacyRegulationHelper::isControllerNameEmpty()
+						function mapUsqNameEmpty( value )
+						{
+							if( typeof value !== 'string' || $.trim( value ) === '' )
+							{
+								return true;
+							}
+
+							const doc = new DOMParser().parseFromString( mapUsqStripTags( value.replace( /<(script|style)[^>]*?>[\s\S]*?<\/\1>/gi, '' ) ), 'text/html' );
+
+							return ( doc.body ? doc.body.textContent : '' ).replace( /\s+/g, '' ) === '';
+						}
+
+						//tags removed as PHP strip_tags() does: a "<" not followed by a space opens a tag up to its ">"
+						function mapUsqStripTags( value )
+						{
+							let out = '';
+							let depth = 0;
+							let quote = '';
+
+							for( let i = 0; i < value.length; i++ )
+							{
+								const c = value.charAt( i );
+
+								if( depth > 0 )
+								{
+									if( quote )
+									{
+										if( c === quote ) { quote = ''; }
+									}
+									else if( c === '"' || c === '\'' ) { quote = c; }
+									else if( c === '<' ) { depth++; }
+									else if( c === '>' ) { depth--; }
+
+									continue;
+								}
+
+								if( c === '<' && !/\s/.test( value.charAt( i + 1 ) ) )
+								{
+									depth = 1;
+									continue;
+								}
+
+								out += c;
+							}
+
+							return out;
+						}
+
+						function mapUsqTicks( prefix, names, asked )
+						{
+							const ticks = {};
+
+							names.forEach( function( name ){
+								ticks[ name ] = asked && mapUsqChecked( prefix + name );
+							});
+
+							return ticks;
+						}
+
+						//effective answers: same rules as MyAgilePrivacyRegulationHelper::getUsSensitiveAnswers()
+						function mapUsqSensAnswers()
+						{
+							const pa = $mapUsqStep.attr( 'data-map-pa' ) === '1';
+							const selected = mapUsqUsSelected();
+							const laws = pa && Object.keys( selected ).length > 0;
+							const box = pa && ( laws || mapUsAudience() );
+							const values = Object.keys( selected ).map( function( k ){ return selected[ k ]; } );
+							let mode = 'none';
+
+							if( pa )
+							{
+								mode = [ 'ban', 'consent', 'notice' ].filter( function( sens ){ return values.indexOf( sens ) !== -1; } )[ 0 ] || 'none';
+							}
+
+							let sensitive = box ? mapUsqAnswer( 'us_sensitive' ) : '';
+
+							// a "no" contradicted by another answer counts as not given, whatever the laws, unless its gate is closed
+							if( sensitive === 'no' && ( mapUsqEffective( 'ccpa_sensitive_beyond', true ) === 'yes' || mapUsqEffective( 'tdpsa_sells_sensitive', true ) === 'yes' || mapUsqEffective( 'tdpsa_sells_biometric', true ) === 'yes' ) )
+							{
+								sensitive = '';
+							}
+
+							const cat = {};
+
+							for( let i = 1; i <= 17; i++ )
+							{
+								cat[ i ] = sensitive === 'yes' && mapUsqChecked( 'site_features_us_sens_c' + i );
+							}
+
+							return {
+								box: box,
+								laws: laws,
+								mode: mode,
+								selected: selected,
+								sensitive: sensitive,
+								cat: cat,
+								child: mapUsqTicks( 'site_features_us_child_', mapUsqSensOptions.child, box )
+							};
+						}
+
+						function mapUsqSensRefresh()
+						{
+							if( !$mapUsqSens.length )
+							{
+								return;
+							}
+
+							const a = mapUsqSensAnswers();
+
+							$mapUsqSens.toggleClass( 'displayNone', !a.box );
+							$( '#map_usq_sens_yes', $mapUsqSens ).toggleClass( 'displayNone', a.sensitive !== 'yes' );
+						}
+
+						//title of the first section with a missing answer, '' when none
+						let mapUsqLeaveTitle = '';
+
+						//every visible question needs an answer: one radio, or at least one visible box; a kept answer is not asked
+						function mapUsqCheckLeave()
+						{
+							let $first = null;
+
+							mapUsqLeaveTitle = '';
+
+							$mapUsqStep.find( '.map-usq-q, .map-usq-qc' ).each( function(){
+
+								const $group = $( this );
+								const $radios = $group.is( '.map-usq-qc' )
+									? $group.find( 'input[type="checkbox"]' ).filter( function(){ return !$( this ).closest( '.displayNone' ).length; } )
+									: $group.find( 'input[type="radio"]' );
+								const missing = !$group.closest( '.displayNone' ).length && !$group.hasClass( 'map-usq-kept' ) && !$radios.filter( ':checked' ).length;
+
+								if( missing )
+								{
+									mapUsqSetError( $group );
+
+									if( !$first )
+									{
+										$first = $radios.first();
+										mapUsqLeaveTitle = $.trim( $group.closest( '.map-usq-section' ).find( '.map-usq-title' ).first().text() );
+									}
+								}
+								else
+								{
+									mapUsqClearError( $group );
+								}
+							});
+
+							if( $first )
+							{
+								$first.trigger( 'focus' );
+								return false;
+							}
+
+							return true;
+						}
+
+						//unanswered group: flag, text message, and the message joined to the group description
+						function mapUsqSetError( $group )
+						{
+							const errorId = $group.attr( 'aria-labelledby' ) + '_error';
+							const text = ( typeof map_usq_txt !== 'undefined' ) ? ( $group.is( '.map-usq-qc' ) ? map_usq_txt.select : map_usq_txt.answer ) : map_settings_need_validation_text;
+
+							$group.addClass( 'map-usq-invalid' ).attr( 'aria-invalid', 'true' );
+
+							if( !document.getElementById( errorId ) )
+							{
+								$( '<p class="map-usq-error"></p>' ).attr( 'id', errorId ).text( text ).insertAfter( $group.children( 'legend' ) );
+							}
+
+							const described = ( $group.attr( 'aria-describedby' ) || '' ).split( ' ' ).filter( Boolean );
+
+							if( described.indexOf( errorId ) === -1 )
+							{
+								described.push( errorId );
+								$group.attr( 'aria-describedby', described.join( ' ' ) );
+							}
+						}
+
+						function mapUsqClearError( $group )
+						{
+							const errorId = $group.attr( 'aria-labelledby' ) + '_error';
+							const described = ( $group.attr( 'aria-describedby' ) || '' ).split( ' ' ).filter( function( id ){ return id && id !== errorId; } );
+
+							$group.removeClass( 'map-usq-invalid' ).removeAttr( 'aria-invalid' );
+							$( document.getElementById( errorId ) ).remove();
+
+							if( described.length )
+							{
+								$group.attr( 'aria-describedby', described.join( ' ' ) );
+							}
+							else
+							{
+								$group.removeAttr( 'aria-describedby' );
+							}
+						}
+
+						//warnings that are currently shown
+						function mapUsqShownWarnings()
+						{
+							return $mapUsqStep.find( '.map-usq-warn, #map_usq_req_url_invalid, #map_usq_admt_form_invalid' ).filter( function(){ return !$( this ).closest( '.displayNone' ).length; } ).get();
+						}
+
+						//text of a warning without its hidden parts
+						function mapUsqText( el )
+						{
+							const $copy = $( el ).clone();
+
+							$copy.find( '.displayNone' ).remove();
+
+							return $copy.text();
+						}
+
+						function mapUsqSay( text )
+						{
+							const $live = $( '#map_usq_live', $mapUsqStep );
+
+							$live.text( '' );
+							window.setTimeout( function(){ $live.text( text ); }, 50 );
+						}
+
+						// answers set by the linked questions, until the owner changes them: the inferences box by the sharing answer
+						let mapUsqAutoInferences = false;
+
+						$mapUsqStep.on( 'change', 'input[name="site_and_policy_settings[ccpa_shares]"]', function(){
+
+							if( !this.checked )
+							{
+								return;
+							}
+
+							const $inferences = $( '#site_features_ccpa_inferences', $mapUsqStep );
+
+							if( this.value === 'yes' )
+							{
+								if( !$inferences.prop( 'checked' ) )
+								{
+									$inferences.prop( 'checked', true );
+									mapUsqAutoInferences = true;
+								}
+							}
+							else if( mapUsqAutoInferences )
+							{
+								$inferences.prop( 'checked', false );
+								mapUsqAutoInferences = false;
+							}
+						});
+
+						$mapUsqStep.on( 'change', '#site_features_ccpa_inferences', function(){
+
+							mapUsqAutoInferences = false;
+						});
+
+						// age groups: the box stating none is known and the groups exclude each other
+						$mapUsqStep.on( 'change', '#site_features_us_child_not_known', function(){
+
+							if( this.checked )
+							{
+								$( '#site_features_us_child_u13, #site_features_us_child_13_15, #site_features_us_child_16_17', $mapUsqStep ).prop( 'checked', false );
+							}
+						});
+
+						$mapUsqStep.on( 'change', '#site_features_us_child_u13, #site_features_us_child_13_15, #site_features_us_child_16_17', function(){
+
+							if( this.checked )
+							{
+								$( '#site_features_us_child_not_known', $mapUsqStep ).prop( 'checked', false );
+							}
+						});
+
+						// the tick records the links listed at that moment
+						$mapUsqStep.on( 'change', '#site_features_ccpa_optout_confirmed', function(){
+
+							if( $mapUsqStep.attr( 'data-map-pa' ) === '1' )
+							{
+								mapUsqTickSet = this.checked ? mapUsqLastSet : '';
+							}
+						});
+
+						$mapUsqStep.on( 'change', 'input', function(){
+
+							const $group = $( this ).closest( '.map-usq-q, .map-usq-qc' );
+							const shownBefore = mapUsqShownWarnings();
+
+							if( $group.length )
+							{
+								mapUsqClearError( $group );
+							}
+
+							mapUsqInChange = true;
+							mapUsqRefresh();
+							mapUsqInChange = false;
+
+							const appeared = mapUsqShownWarnings().filter( function( el ){ return shownBefore.indexOf( el ) === -1; } );
+							const said = appeared.map( mapUsqText );
+
+							if( mapUsqPendingSay )
+							{
+								said.unshift( mapUsqPendingSay );
+								mapUsqPendingSay = '';
+							}
+
+							if( said.length )
+							{
+								mapUsqSay( said.join( ' ' ) );
+							}
+						});
+
+						// links to the steps where an answer is changed
+						$mapUsqStep.on( 'click', '#map_usq_go_step4', function(){
+
+							mapGoToStep( 4 );
+						});
+
+						$mapUsqStep.on( 'click', '#map_usq_go_step2', function(){
+
+							mapGoToStep( 2, { focus: $( '#map_step2_regulations_title', $my_agile_privacy_backend ) } );
+						});
+
+						$mapUsqStep.on( 'click', '#map_usq_go_step2_banner', function(){
+
+							const $toggle = $my_agile_privacy_backend.find( '.mapgeo-keep-toggle[data-region="us"], .mapgeo-force-toggle[data-region="us"]' ).first();
+
+							mapGoToStep( 2, { focus: $toggle.length ? $toggle : $( '#map_step2_regulations_title', $my_agile_privacy_backend ) } );
+						});
+
+						$( '#step-4', $my_agile_privacy_backend ).on( 'change', 'input', mapUsqRefresh );
+
 						$( '#step-2 :input', $my_agile_privacy_backend ).on( 'change keyup', function(){
 
 							//console.debug( map_backend_prefix + 'change' );
@@ -1590,40 +3071,41 @@
 
 							//console.debug( map_backend_prefix + 'click on next' );
 
+							if( mapWizardSaving )
+							{
+								return;
+							}
+
+							mapWizardSayClear();
+
 							if( validateCurrentStep() )
 							{
-								if( currentStep == 1 )
+								// Save current step data before proceeding; a failed save speaks in the status line of the menu
+								saveStepData( currentStep + 1 ).done( function( response )
 								{
-									currentStep++;
-									updateWizardUI();
-								}
-								else
-								{
-									// Save current step data before proceeding
-									saveStepData().done( function( response )
+									if( response && response.success )
 									{
-										if( response.success )
+										if( currentStep < totalSteps )
 										{
-											if( currentStep < totalSteps )
-											{
-												currentStep++;
-												updateWizardUI();
+											currentStep++;
+											updateWizardUI();
 
-												$('html, body').animate({
-												    scrollTop: $my_agile_privacy_backend.offset().top
-												  }, 600);
+											$('html, body').animate({
+											    scrollTop: $my_agile_privacy_backend.offset().top
+											  }, 600);
 
 
-											}
 										}
-										else
-										{
-											map_pupup_notify.error( map_settings_connection_error );
-										}
-									}).fail( function() {
-										map_pupup_notify.error( map_settings_error_message_text );
-									});
-								}
+									}
+								});
+							}
+							else if( currentStep === 2 && mapStep2Missing && typeof map_step2_txt !== 'undefined' )
+							{
+								map_pupup_notify.warning( $( '<div>' ).text( map_step2_txt.complete.split( '%s' ).join( mapStep2Missing ) ).html() );
+							}
+							else if( currentStep === 5 && mapUsqLeaveTitle && typeof map_step2_txt !== 'undefined' )
+							{
+								map_pupup_notify.warning( $( '<div>' ).text( map_step2_txt.complete.split( '%s' ).join( mapUsqLeaveTitle ) ).html() );
 							}
 							else if( !mapPeBlocked )
 							{
@@ -1638,8 +3120,9 @@
 
 							//console.debug( map_backend_prefix + 'click on prev' );
 
-							if( currentStep > 1 )
+							if( currentStep > 1 && !mapWizardSaving )
 							{
+								mapWizardSayClear();
 								currentStep--;
 								updateWizardUI();
 
@@ -1658,17 +3141,19 @@
 							e.preventDefault();
 
 							// Enter in a text field submits through this hidden button: it only finishes from the last step
-							if( currentStep !== totalSteps )
+							if( currentStep !== totalSteps || mapWizardSaving )
 							{
 								return;
 							}
 
+							mapWizardSayClear();
+
 							if( validateCurrentStep() )
 							{
-								// Save final step data
-								saveStepData().done( function( response )
+								// Save final step data; a failed save speaks in the status line of the menu
+								saveStepData( totalSteps + 1 ).done( function( response )
 								{
-									if( response.success )
+									if( response && response.success )
 									{
 										// Move to completion step
 										currentStep = 7; // Go to completion step
@@ -1680,12 +3165,6 @@
 										// Hide progress bar on completion step
 										$( '.wizard-progress', $my_agile_privacy_backend ).hide();
 									}
-									else
-									{
-										map_pupup_notify.error( map_settings_error_message_text );
-									}
-								}).fail( function() {
-									map_pupup_notify.error( map_settings_connection_error );
 								});
 							} else {
 								// Show validation error
@@ -1698,14 +3177,33 @@
 							$( '.map-sensitive-data-examples', $my_agile_privacy_backend ).slideToggle();
 						});
 
-						// Toggle checkbox on policy-card click when data-clickable is true
-						$('.policy-card[data-clickable="true"]', $my_agile_privacy_backend).on('click', function(e) {
-							// Prevent triggering if clicking on checkbox or label, or anything inside a label
-							if (!$(e.target).is('input[type="checkbox"], label') && !$(e.target).closest('label').length && !$(e.target).closest('.map-card-more-row').length) {
-								var $checkbox = $(this).find('.card-footer input[type="checkbox"]');
-								if ($checkbox.length && !$checkbox.prop('disabled')) {
-									$checkbox.prop('checked', !$checkbox.prop('checked')).trigger('change');
-								}
+						// Toggle checkbox on policy-card click, decided at click time
+						$my_agile_privacy_backend.on( 'click', '.policy-card', function( e ) {
+							const $target = $( e.target );
+
+							if( this.getAttribute( 'data-clickable' ) !== 'true' ) return;
+
+							// a label, a link, a button, a tooltip or the read more row keep their own behavior
+							if( $target.is( 'input[type="checkbox"], label' ) || $target.closest( 'label, a, button, [data-bs-toggle], .map-card-more-row' ).length ) return;
+
+							const $checkbox = $( this ).find( '.card-footer input[type="checkbox"]' );
+
+							if( $checkbox.length && !$checkbox.prop( 'disabled' ) && !$checkbox.closest( '.d-none' ).length )
+							{
+								$checkbox.prop( 'checked', !$checkbox.prop( 'checked' ) ).trigger( 'change' );
+							}
+						});
+
+						// Tie each card link to its card title for screen readers
+						$( '.regulation_wrapper', $my_agile_privacy_backend ).each( function() {
+							const key = this.getAttribute( 'data-regulation' );
+							const title = this.querySelector( '.card-title' );
+							const link = this.querySelector( '.map-regulation-link' );
+
+							if( key && title && link )
+							{
+								title.id = key + '_title';
+								link.setAttribute( 'aria-describedby', title.id );
 							}
 						});
 
@@ -1847,6 +3345,358 @@
 						}
 
 						updateWizardUI();
+
+						// link of the Colorado notice: the company name is asked in step 3
+						if( window.location.hash === '#map_usq_cpa' )
+						{
+							mapGoToStep( 3, { focus: $( '#identity_name', $my_agile_privacy_backend ) } );
+						}
+
+						// the same link clicked while already on this page: the hash alone would not move the wizard
+						$( document ).on( 'click', 'a[href$="#map_usq_cpa"]', function( e ){
+
+							e.preventDefault();
+							mapGoToStep( 3, { focus: $( '#identity_name', $my_agile_privacy_backend ) } );
+						});
+
+						$mapUsqStep.on( 'click', '#map_usq_cpa_go_step3', function(){
+
+							mapGoToStep( 3, { focus: $( '#identity_name', $my_agile_privacy_backend ) } );
+						});
+
+						$( '#map_wizard_nav', $my_agile_privacy_backend ).on( 'click', '.map-wizard-step', function(){
+
+							const step = parseInt( this.getAttribute( 'data-step' ), 10 );
+
+							mapGoToStep( step, { save: step > currentStep } );
+						});
+
+						$( '#map_policy_assistant_form', $my_agile_privacy_backend ).on( 'change', ':input', mapWizardNavRefresh );
+
+						$( '#site_type', $my_agile_privacy_backend ).on( 'change', mapSiteTypeRefresh );
+						mapSiteTypeRefresh();
+
+						//unanswered visible questions of step 5, read without touching the page
+						function mapUsqMissing()
+						{
+							const missing = [];
+
+							$mapUsqStep.find( '.map-usq-q, .map-usq-qc' ).each( function(){
+
+								const $group = $( this );
+								const $inputs = $group.is( '.map-usq-qc' )
+									? $group.find( 'input[type="checkbox"]' ).filter( function(){ return !$( this ).closest( '.displayNone' ).length; } )
+									: $group.find( 'input[type="radio"]' );
+
+								if( !$group.closest( '.displayNone' ).length && !$group.hasClass( 'map-usq-kept' ) && !$inputs.filter( ':checked' ).length )
+								{
+									missing.push( $inputs.get( 0 ) || this );
+								}
+							});
+
+							return missing;
+						}
+
+						//leaving step 4 needs the confirmation: read from the confirmed signature, not from the box
+						function mapPeNeedsConfirm()
+						{
+							if( !$mapPeConfirm.length )
+							{
+								return false;
+							}
+
+							const s = mapPeState();
+
+							return s.showReq && mapPeConfirmedSignature !== mapPeCurrentSignature( s );
+						}
+
+						//what a step still needs, read without touching the page: the elements to complete, in order
+						function mapStepMissing( n )
+						{
+							const $step = $( '#step-' + n, $my_agile_privacy_backend );
+							const missing = [];
+							const groups = [];
+
+							$step.find( 'input[required], select[required]' ).each( function(){
+
+								const value = $( this ).val();
+								let empty = ( typeof value === 'string' ) ? $.trim( value ) === '' : !value;
+
+								if( !empty && this.id === 'identity_name' )
+								{
+									empty = mapUsqNameEmpty( value );
+								}
+
+								if( empty )
+								{
+									missing.push( this );
+								}
+							});
+
+							$step.find( 'input[type="checkbox"][data-checkbox-group]' ).each( function(){
+
+								const g = this.getAttribute( 'data-checkbox-group' );
+								const $wrapper = g ? $( '.' + g ) : $();
+
+								if( !g || groups.indexOf( g ) !== -1 || ( n === 2 && g === 'map_regulation' ) || ( $wrapper.length && $wrapper.hasClass( 'displayNone' ) ) )
+								{
+									return;
+								}
+
+								groups.push( g );
+
+								const $boxes = $step.find( 'input[type="checkbox"][data-checkbox-group="' + g + '"]' );
+
+								if( !$boxes.filter( ':checked:not(:disabled)' ).length )
+								{
+									missing.push( $boxes.get( 0 ) );
+								}
+							});
+
+							if( n === 2 && mapStep2RegulationsMessage() )
+							{
+								const $first = $mapStep2.find( '.regulation_wrapper, .map-step2-box' ).filter( function(){ return mapStep2Shown( this ); } ).find( 'input[type="checkbox"]:not(:disabled)' ).filter( function(){ return !$( this ).closest( '.d-none' ).length; } ).first();
+
+								missing.push( $first.get( 0 ) || $( '#map_step2_regulations_title', $mapStep2 ).get( 0 ) );
+							}
+
+							if( n === 4 && mapPeNeedsConfirm() )
+							{
+								missing.push( $mapPeConfirm.get( 0 ) );
+							}
+
+							if( n === 5 )
+							{
+								mapUsqMissing().forEach( function( el ){ missing.push( el ); } );
+							}
+
+							return missing;
+						}
+
+						//highest step a jump can reach now
+						function mapWizardLimit()
+						{
+							return Math.min( totalSteps, Math.max( mapWizardSavedStep + 1, mapWizardMaxStep, currentStep + 1 ) );
+						}
+
+						//status area of the menu: one text at a time, after a short delay
+						function mapWizardSay( text, delay )
+						{
+							const $live = $( '#map_wizard_live', $my_agile_privacy_backend );
+
+							window.clearTimeout( mapWizardSayTimer );
+							$live.text( '' );
+							mapWizardSayTimer = window.setTimeout( function(){ $live.text( text ); }, delay || 50 );
+						}
+
+						function mapWizardSayClear()
+						{
+							window.clearTimeout( mapWizardSayTimer );
+							$( '#map_wizard_live', $my_agile_privacy_backend ).text( '' );
+						}
+
+						function mapWizardSaveEnd()
+						{
+							mapWizardSaving = false;
+							$( '#map_wizard_nav', $my_agile_privacy_backend ).removeAttr( 'aria-busy' );
+						}
+
+						//state of each step in the menu: current, completed, not reached yet, reachable
+						function mapWizardNavRefresh()
+						{
+							const limit = mapWizardLimit();
+
+							$( '#map_wizard_nav .map-wizard-step', $my_agile_privacy_backend ).each( function(){
+
+								const step = parseInt( this.getAttribute( 'data-step' ), 10 );
+								const far = step > limit;
+								const done = !far && step <= mapWizardSavedStep && !mapStepMissing( step ).length;
+								const state = far ? 'far' : ( done ? 'done' : 'open' );
+
+								if( step === currentStep )
+								{
+									this.setAttribute( 'aria-current', 'step' );
+								}
+								else
+								{
+									this.removeAttribute( 'aria-current' );
+								}
+
+								$( this ).toggleClass( 'map-wizard-far', far );
+								$( this ).find( '.map-wizard-done' ).toggleClass( 'displayNone', !done );
+								$( this ).find( '.map-wizard-say' ).each( function(){
+									$( this ).toggleClass( 'displayNone', this.getAttribute( 'data-map-state' ) !== state );
+								});
+							});
+						}
+
+						function mapWizardFocus( $target )
+						{
+							if( $target && $target.length )
+							{
+								$target.get( 0 ).scrollIntoView( { block: 'center' } );
+								$target.trigger( 'focus' );
+							}
+						}
+
+						function mapWizardTitle( step )
+						{
+							return $( '#step-' + step + ' h3', $my_agile_privacy_backend ).first().attr( 'tabindex', '-1' );
+						}
+
+						//focus on the first missing element of a step, unless its own messages already moved it there
+						function mapWizardFocusMissing( step )
+						{
+							const el = document.getElementById( 'step-' + step );
+							const first = mapStepMissing( step )[0];
+
+							if( el && first && !$.contains( el, document.activeElement ) )
+							{
+								mapWizardFocus( $( first ) );
+							}
+						}
+
+						//arrival on the current step; asked is the step requested when the jump stopped before it
+						function mapWizardArrive( $focus, asked )
+						{
+							updateWizardUI();
+
+							if( !asked )
+							{
+								mapWizardFocus( ( $focus && $focus.length ) ? $focus : mapWizardTitle( currentStep ) );
+								return;
+							}
+
+							const step = currentStep;
+							const text = map_wizard_txt.stop.split( '%1$d' ).join( String( asked ) ).split( '%2$d' ).join( String( step ) );
+
+							if( !mapStepMissing( step ).length )
+							{
+								mapWizardFocus( mapWizardTitle( step ) );
+								mapWizardSay( text, 100 );
+								return;
+							}
+
+							// the step is shown first, then its own messages, then the menu
+							window.setTimeout( function(){
+
+								if( currentStep !== step )
+								{
+									return;
+								}
+
+								validateCurrentStep();
+								mapWizardFocusMissing( step );
+								mapWizardSay( text, 300 );
+							}, 100 );
+						}
+
+						//every jump between steps: the menu, the links inside the steps and the link of the Colorado notice
+						function mapGoToStep( step, options )
+						{
+							const o = options || {};
+
+							if( mapWizardSaving || currentStep > totalSteps || !( step >= 1 && step <= totalSteps ) )
+							{
+								return;
+							}
+
+							// the current step: nothing, except the focus a link asks for
+							if( step === currentStep )
+							{
+								mapWizardFocus( o.focus );
+								return;
+							}
+
+							mapWizardSayClear();
+
+							if( step < currentStep )
+							{
+								currentStep = step;
+								mapWizardArrive( o.focus );
+								return;
+							}
+
+							const target = Math.min( step, mapWizardLimit() );
+
+							if( !validateCurrentStep() )
+							{
+								// steps 2, 4 and 5 already speak for themselves when they have a message of their own
+								const $countriesMsg = $( '#map_step2_countries_msg', $mapStep2 );
+								const ownStep2 = currentStep === 2 && ( mapStep2RegulationsMessage() !== '' || ( $countriesMsg.length > 0 && mapStep2Shown( $countriesMsg[0] ) ) );
+
+								if( !ownStep2 && !( currentStep === 4 && mapPeBlocked ) && !( currentStep === 5 && mapUsqLeaveTitle !== '' ) )
+								{
+									mapWizardSay( map_settings_need_validation_text, 100 );
+								}
+
+								mapWizardFocusMissing( currentStep );
+								return;
+							}
+
+							let arrival = target;
+
+							for( let s = currentStep + 1; s < target; s++ )
+							{
+								if( mapStepMissing( s ).length )
+								{
+									arrival = s;
+									break;
+								}
+							}
+
+							const arrive = function()
+							{
+								currentStep = arrival;
+								mapWizardArrive( o.focus, arrival < step ? step : 0 );
+							};
+
+							if( o.save )
+							{
+								saveStepData( arrival, true ).done( function( response ){
+
+									if( response && response.success )
+									{
+										arrive();
+									}
+								});
+							}
+							else
+							{
+								arrive();
+							}
+						}
+
+						//site type: the label and the help of the questions it highlights; a locked row shows the label only
+						function mapSiteTypeRefresh()
+						{
+							const type = ( $( '#site_type', $my_agile_privacy_backend ).val() || '' ) + '';
+
+							$my_agile_privacy_backend.find( '[data-map-st]' ).each( function(){
+
+								const $q = $( this );
+								const on = type !== '' && ( $q.attr( 'data-map-st' ) || '' ).split( ' ' ).indexOf( type ) !== -1;
+								const $target = $q.is( 'fieldset' ) ? $q : $q.find( 'input[type="checkbox"]' ).first();
+								const base = $q.is( 'fieldset' ) ? ( $q.attr( 'id' ) || '' ).replace( /_group$/, '' ) : ( $target.attr( 'id' ) || '' );
+								// on a locked row the label sits right after the dimmed box
+								const $label = $( document.getElementById( base + '_st' ) );
+								const $help = $q.find( '.map-st-help' ).first();
+								const help = on && $help.length > 0 && !$q.hasClass( 'forbiddenArea' );
+
+								$label.toggleClass( 'displayNone', !on );
+								$help.toggleClass( 'displayNone', !help );
+
+								if( $label.length )
+								{
+									mapUsqDescribe( $target, $label.attr( 'id' ), on );
+								}
+
+								if( $help.length )
+								{
+									mapUsqDescribe( $target, $help.attr( 'id' ), help );
+								}
+							});
+						}
 					}
 
 					if( init_generic_options )
@@ -1927,8 +3777,7 @@
 
 										case 'text-size':
 										case 'line-height':
-											// Le barre simulano il testo: si scalano cosi' che ai valori
-											// predefiniti (18 e 30) restino le stesse di sempre, 5px e 5px.
+											// preview bars follow the text size and line height
 											var map_prev_size = parseInt( jQuery( '#text_size_field' ).val(), 10 );
 											var map_prev_lh   = parseInt( jQuery( '#text_lineheight_field' ).val(), 10 );
 
@@ -2391,6 +4240,7 @@
 
 						//check if buttons background are equals
 						$( '#cookie_banner_options_container input[type="color"][id$="_button_color_field"]' ).on( 'change', checkButtonsEqualColors ).trigger( 'change' );
+						$( '#cookie_banner_options_container input[type="color"][id$="_link_color_field"]' ).on( 'change', checkButtonsEqualColors );
 
 						//normalize buttons background color
 						$( '#cookie_banner_options_container .standardize_colors_button' ).on( 'click', function( e ) {
@@ -2514,6 +4364,31 @@
 					});
 				}
 
+				//policy edit info box
+				var $map_policy_infobox = $( '#_my_agile_privacy_backend' );
+
+				if( $map_policy_infobox.length && typeof bootstrap !== 'undefined' )
+				{
+					var infoboxTooltipList = [];
+
+					$map_policy_infobox.find( '[data-bs-toggle="tooltip"]' ).each( function() {
+						if( !bootstrap.Tooltip.getInstance( this ) )
+						{
+							infoboxTooltipList.push( new bootstrap.Tooltip( this ) );
+						}
+					});
+
+					if( infoboxTooltipList.length )
+					{
+						document.addEventListener( 'keydown', function( e ) {
+							if( e.key === 'Escape' )
+							{
+								infoboxTooltipList.forEach( function( tooltip ) { tooltip.hide(); } );
+							}
+						});
+					}
+				}
+
 
 			});
 
@@ -2545,8 +4420,7 @@
 		}
 	};
 
-	//f for creating dynamic fields
-	//used for js_dependencies_field
+	//f for creating dynamic fields (js_dependencies_field)
 	function createDynamicFields( $extrawrapper )
 	{
 		try {
@@ -2587,6 +4461,20 @@
 	};
 
 
+	// same result as MyAgilePrivacy::clean_hex_color()
+	function cleanHexColor( hex )
+	{
+		hex = ( typeof hex === 'string' || typeof hex === 'number' ) ? String( hex ).toLowerCase() : ( hex === true ? '1' : '' );
+
+		if( hex.length === 7 || hex.length === 4 ) hex = hex.substring( 1 );
+
+		if( /^[a-f0-9]{6}$/.test( hex ) ) return '#' + hex;
+
+		if( /^[a-f0-9]{3}$/.test( hex ) ) return '#' + hex[0] + hex[0] + hex[1] + hex[1] + hex[2] + hex[2];
+
+		return '#000000';
+	}
+
 	//check if buttons background are equals
 	function checkButtonsEqualColors()
 	{
@@ -2594,7 +4482,7 @@
 			// Check background colors
 			const bgColors = $( '#cookie_banner_options_container input[type="color"][id$="_button_color_field"]' )
 				.map(function() {
-					return $( this ).val();
+					return cleanHexColor( $( this ).val() );
 				}).get();
 
 			const bgAllEqual = bgColors.every( color => color === bgColors[0] );
@@ -2602,7 +4490,7 @@
 			// Check link colors
 			const linkColors = $( '#cookie_banner_options_container input[type="color"][id$="_link_color_field"]' )
 				.map(function() {
-					return $( this ).val();
+					return cleanHexColor( $( this ).val() );
 				}).get();
 
 			const linkAllEqual = linkColors.every( color => color === linkColors[0] );
@@ -2649,10 +4537,7 @@
 		}
 	}
 
-	// Toast notifications. Public interface unchanged: .success() / .error() /
-	// .warning(). Everything else follows the rules a toast has to respect to feel
-	// right - it stacks, it waits while you read it, and it never counts down in a
-	// tab you are not looking at.
+	// Toast notifications: .success() / .error() / .warning().
 	var map_pupup_notify =
 	{
 		LIFE : 4000,
@@ -2661,8 +4546,7 @@
 		success : function( message ) { this.build( message, 'success', 'fa-check' ); },
 		warning : function( message ) { this.build( message, 'warning', 'fa-exclamation' ); },
 
-		// One strip holds them all, so a second toast stacks under the first
-		// instead of landing on top of it.
+		// One strip holds them all, so a second toast stacks under the first.
 		toaster : function()
 		{
 			var $t = $( '.map-toaster' );
@@ -2681,8 +4565,7 @@
 
 				this.toaster().append( elm );
 
-				// Two frames: the browser needs to paint the starting state before it
-				// has anything to transition from.
+				// Two frames: the starting state is painted before the transition.
 				window.requestAnimationFrame( function(){
 					window.requestAnimationFrame( function(){ elm.addClass( 'is-visible' ); } );
 				} );
@@ -2695,9 +4578,7 @@
 			}
 		},
 
-		// The countdown pauses while the pointer is on the toast and while the tab
-		// is in the background: coming back to a page should not mean having missed
-		// the message.
+		// The countdown pauses while the pointer is on the toast and while the tab is in the background.
 		arm : function( elm )
 		{
 			var self = this, timer = null, left = this.LIFE, startedAt = 0;
@@ -2741,7 +4622,7 @@
 			}, 220 );
 		},
 
-		// Kept for callers that used the old entry point.
+		// Alternative entry point.
 		showNotify : function( elm )
 		{
 			this.toaster().append( elm );
@@ -2764,6 +4645,7 @@
 		var NOTE      = D.note;
 		var TXT       = D.txt;
 		var FORCED    = D.forced;
+		var KEPT      = D.kept || {};
 
 		function sedeForte() {
 			var baseEl   = document.getElementById('base_location');
@@ -2804,10 +4686,30 @@
 
 		function canForce(k) { return sedeForte() && REGIONS[k].nat === 'noblock'; }
 
+		function canKeep(k) { return !sedeForte() && REGIONS[k].nat === 'noblock'; }
+
 		function effType(k) {
 			if (REGIONS[k].nat === 'block') { return 'block'; }
 			if (sedeForte()) { return FORCED[k] ? 'noblock' : 'block'; }
-			return 'noblock';
+			return KEPT[k] ? 'block' : 'noblock';
+		}
+
+		// render() rebuilds the cards, so the switch that was used gets the focus back
+		function refocus(selector, region) {
+			var el = document.querySelector(selector + '[data-region="' + region + '"]');
+			if (el) { el.focus(); }
+		}
+
+		function keepToggle(k) {
+			var ck = KEPT[k] ? ' checked' : '';
+			return '<label class="mapgeo-toggle"><span class="mapgeo-sw">' +
+				'<input type="hidden" name="site_and_policy_settings[geo_force_block][' + k + ']" value="false">' +
+				'<input type="checkbox" name="site_and_policy_settings[geo_force_block][' + k + ']" value="true"' + ck + ' data-region="' + k + '" class="mapgeo-keep-toggle">' +
+				'<span class="mapgeo-kn"></span></span>' + esc(TXT.keep_toggle) + '</label>';
+		}
+
+		function usNoBlockNote() {
+			return NOTE.us_noblock_consent ? '<div class="mapgeo-note mapgeo-note-warn">' + esc(NOTE.us_noblock_consent) + '</div>' : '';
 		}
 
 		function nativeNote(k) {
@@ -2819,6 +4721,18 @@
 			var d = document.createElement('div');
 			d.textContent = (s == null ? '' : s);
 			return d.innerHTML;
+		}
+
+		// joins the items with the separators of the admin language (wp_sprintf_l templates)
+		function listOf(items) {
+			var two   = (D.list && typeof D.list.two === 'string') ? D.list.two : '{1}, {2}';
+			var three = (D.list && typeof D.list.three === 'string') ? D.list.three : '{1}, {2}, {3}';
+			var n     = items.length;
+			if (n < 2) { return n ? items[0] : ''; }
+			if (n === 2) { return two.split('{1}').join(items[0]).split('{2}').join(items[1]); }
+			var a = three.indexOf('{1}'), b = three.indexOf('{2}'), c = three.indexOf('{3}');
+			if (a < 0 || b < a || c < b) { return items.join(', '); }
+			return three.slice(0, a) + items.slice(0, -1).join(three.slice(a + 3, b)) + three.slice(b + 3, c) + items[n - 1] + three.slice(c + 3);
 		}
 
 		function badge(type) {
@@ -2842,26 +4756,35 @@
 						'<input type="hidden" name="site_and_policy_settings[geo_force_optout][' + k + ']" value="false">' +
 						'<input type="checkbox" name="site_and_policy_settings[geo_force_optout][' + k + ']" value="true"' + ck + ' data-region="' + k + '" class="mapgeo-force-toggle">' +
 						'<span class="mapgeo-kn"></span></span>' + esc(TXT.toggle) + '</label>';
+				} else if (canKeep(k)) {
+					toggleHtml = keepToggle(k);
 				}
 				var noteHtml;
-				if (canForce(k) && eff === 'noblock') {
+				if (canKeep(k) && eff === 'block') {
+					noteHtml = '<div class="mapgeo-note">' + esc(NOTE.us_kept) + '</div>';
+				} else if (canForce(k) && eff === 'noblock') {
 					noteHtml = '<div class="mapgeo-note mapgeo-note-warn">' + esc(NOTE.forced_risk) + '</div>';
 				} else if (canForce(k) && eff === 'block') {
 					noteHtml = '<div class="mapgeo-note">' + esc(NOTE.force_off) + '</div>';
 				} else {
 					noteHtml = '<div class="mapgeo-note">' + esc(nativeNote(k)) + '</div>';
 				}
+				if (k === 'us' && toggleHtml && eff === 'noblock') {
+					toggleHtml += usNoBlockNote();
+				}
 				var flagHtml = REGIONS[k].flag ? '<img class="mapgeo-flag" src="' + FLAG_BASE + REGIONS[k].flag + '" alt="">' : '';
 				html += '<div class="mapgeo-card">' + flagHtml + '<div class="mapgeo-card-title">' + esc(REGIONS[k].label) + '</div>' + badge(eff) + noteHtml + toggleHtml + '</div>';
 			});
 
-			// "Altri paesi" card - always present.
+			// "Other countries" card - always present.
 			var usUnlisted = !forte && !isSelected('us');
-			var rowNote    = '<div class="mapgeo-note">' + esc(usUnlisted ? NOTE.others_block_us : NOTE.others_block) + '</div>';
-			html += '<div class="mapgeo-card-default"><div class="mapgeo-card-title">🌍 ' + esc(TXT.others) + '</div>' + badge('block') + rowNote + '</div>';
+			var usOpen     = usUnlisted && !KEPT.us;
+			var rowNote    = '<div class="mapgeo-note">' + esc(usOpen ? NOTE.others_block_us : NOTE.others_block) + '</div>';
+			var rowToggle  = usUnlisted ? keepToggle('us') + (usOpen ? usNoBlockNote() : '') : '';
+			html += '<div class="mapgeo-card-default"><div class="mapgeo-card-title">🌍 ' + esc(TXT.others) + '</div>' + badge('block') + rowNote + rowToggle + '</div>';
 
 			// Global notice.
-			var hasBlock = true, hasNoBlock = usUnlisted;
+			var hasBlock = true, hasNoBlock = usOpen;
 			ORDER.forEach(function (k) {
 				if (!isSelected(k)) { return; }
 				if (effType(k) === 'block') { hasBlock = true; } else { hasNoBlock = true; }
@@ -2876,11 +4799,30 @@
 			document.getElementById('mapgeo_notice').innerHTML = noticeHtml;
 			document.getElementById('mapgeo_cards').innerHTML  = html;
 
+			// summary line: the selected countries with preventive blocking, never the United States
+			var summary = document.getElementById('mapgeo_summary');
+			if (summary) {
+				var areas = isMyCountryMode() ? [] : ORDER.filter(function (k) { return k !== 'us' && isSelected(k) && effType(k) === 'block'; })
+					.map(function (k) { return REGIONS[k].label; });
+				summary.classList.toggle('displayNone', !areas.length || !TXT.summary);
+				document.getElementById('mapgeo_summary_areas').textContent = areas.length ? TXT.summary.split('%s').join(listOf(areas)) : '';
+			}
+
 			// Re-bind force toggles (re-created on every render).
 			document.querySelectorAll('.mapgeo-force-toggle').forEach(function (cb) {
 				cb.addEventListener('change', function () {
-					FORCED[this.getAttribute('data-region')] = this.checked;
+					var region = this.getAttribute('data-region');
+					FORCED[region] = this.checked;
 					render();
+					refocus('.mapgeo-force-toggle', region);
+				});
+			});
+			document.querySelectorAll('.mapgeo-keep-toggle').forEach(function (cb) {
+				cb.addEventListener('change', function () {
+					var region = this.getAttribute('data-region');
+					KEPT[region] = this.checked;
+					render();
+					refocus('.mapgeo-keep-toggle', region);
 				});
 			});
 		}
@@ -2952,8 +4894,7 @@
 				name: name,
 				email: email,
 				user_type: $( 'input[name="map_trial_type"]:checked' ).val(),
-				// wp_localize_script would make this a string on the way in; here it goes out as a
-				// form value, and the handler compares it with == 1
+				// sent as a form value, compared with == 1
 				marketing_consent: $( '#map_trial_consent' ).is( ':checked' ) ? 1 : 0
 			} ).done( function( response ) {
 				if ( response && response.success ) {
@@ -2975,7 +4916,7 @@
 		});
 	});
 
-	// ── Trial B request: no form, the customer is already identified by the license ──
+	// ── Trial request without form ──
 	$(function() {
 		var $submit = $( '#map_trial_b_submit' );
 
@@ -2998,7 +4939,7 @@
 				security: map_ajax.trial_b_security
 			} ).done( function( response ) {
 				if ( response && response.success ) {
-					// the grant is already written: the page is reloaded so it reads the new state
+					// reload to show the new state
 					say( map_trial_i18n.granted, true );
 					window.setTimeout( function() { window.location.reload(); }, 1500 );
 					return;
@@ -3016,3 +4957,159 @@
 	});
 
 })( jQuery );
+
+( function( $ ) {
+
+	'use strict';
+
+	$( function() {
+
+		var $row = $( '#map-banner-image-row' );
+
+		if( !$row.length || typeof map_banner_image === 'undefined' ) return;
+
+		var cfg     = map_banner_image;
+		var $field  = $( '#banner_image_id_field' );
+		var $thumb  = $( '#map-banner-image-thumb' );
+		var $alert  = $( '#map-banner-image-alert' );
+		var $state  = $( '#map-banner-image-state' );
+		var $choose = $( '#map-banner-image-choose' );
+		var $remove = $( '#map-banner-image-remove' );
+		var $size   = $( '#cookie_banner_size_field' );
+		var frame   = null;
+
+		var saved    = { id: parseInt( $row.attr( 'data-saved' ), 10 ) || 0, url: $row.attr( 'data-saved-url' ) || '', alt: $thumb.find( 'img' ).attr( 'alt' ) || '' };
+		var logo_url = $row.attr( 'data-logo-url' ) || '';
+
+		function say( text ) {
+			$alert.text( text || '' );
+		}
+
+		function show( id, url, alt ) {
+			$field.val( id );
+			$thumb.empty();
+
+			if( id > 0 && url ) {
+				$( '<img>' ).attr( { src: url, alt: alt || 'Logo' } ).appendTo( $thumb );
+			}
+
+			var $box = $( '#preview-cookiebanner .branded-logo' );
+			var $img = $box.find( 'img' );
+
+			if( id > 0 && url ) {
+				$box.addClass( 'map-preview-custom' );
+				$img.attr( { src: url, alt: alt || 'Logo' } );
+			}
+			else {
+				$box.removeClass( 'map-preview-custom' );
+				$img.attr( { src: logo_url, alt: 'My Agile Privacy®' } );
+			}
+		}
+
+		function refreshLocks() {
+			$( [ $choose.get( 0 ), $remove.get( 0 ) ] ).each( function() {
+				var $b = $( this );
+				var locked = $b.is( '[data-map-lock-license]' ) || $b.is( '[data-map-lock-upload]' ) || $b.is( '[data-map-lock-ab]' );
+				$b.prop( 'disabled', locked );
+			} );
+		}
+
+		function refusal( att ) {
+			var limits = cfg.limits;
+			var width  = parseInt( att.width, 10 ) || 0;
+			var height = parseInt( att.height, 10 ) || 0;
+			var bytes  = parseInt( att.filesizeInBytes, 10 ) || 0;
+
+			if( $.inArray( att.mime, limits.mimes ) === -1 ) return 'format';
+			if( width <= 0 || height <= 0 ) return 'invalid';
+			if( width < height || width > height * Number( limits.max_ratio ) ) return 'ratio';
+			if( width < Number( limits.min_width ) ) return 'small';
+			if( bytes > 0 && bytes > Number( limits.max_kb ) * 1024 ) return 'weight';
+
+			return '';
+		}
+
+		function pick( att ) {
+			var code = refusal( att );
+
+			if( code ) {
+				say( cfg.messages[ code ] || '' );
+				return;
+			}
+
+			say( '' );
+
+			var url = ( att.sizes && att.sizes.medium ) ? att.sizes.medium.url : att.url;
+
+			show( parseInt( att.id, 10 ) || 0, url, $.trim( att.alt || '' ) );
+		}
+
+		$choose.on( 'click', function( e ) {
+			e.preventDefault();
+
+			if( $choose.prop( 'disabled' ) || typeof wp === 'undefined' || !wp.media ) return;
+
+			if( !frame ) {
+				frame = wp.media( {
+					title: cfg.frame_title,
+					button: { text: cfg.frame_button },
+					library: { type: cfg.limits.mimes },
+					multiple: false
+				} );
+
+				frame.on( 'select', function() {
+					pick( frame.state().get( 'selection' ).first().toJSON() );
+				} );
+			}
+
+			frame.open();
+		} );
+
+		$remove.on( 'click', function( e ) {
+			e.preventDefault();
+
+			if( $remove.prop( 'disabled' ) ) return;
+
+			say( '' );
+			show( 0, '', '' );
+		} );
+
+		$size.on( 'change', function() {
+			if( $size.val() !== 'sizeWideBranded' ) {
+				say( '' );
+				show( saved.id, saved.url, saved.alt );
+			}
+		} );
+
+		document.addEventListener( 'myagileprivacy_admin_settings_saved', function( e ) {
+			var data = e.detail || {};
+			var bi   = data.banner_image;
+
+			if( data.license_valid && !data.is_dm ) {
+				$( [ $choose.get( 0 ), $remove.get( 0 ) ] ).removeAttr( 'data-map-lock-license' );
+				refreshLocks();
+			}
+
+			if( !bi || typeof bi.saved === 'undefined' ) return;
+
+			saved.id  = parseInt( bi.saved, 10 ) || 0;
+			saved.url = bi.url || '';
+			saved.alt = ( saved.id === ( parseInt( $field.val(), 10 ) || 0 ) ) ? ( $thumb.find( 'img' ).attr( 'alt' ) || saved.alt ) : saved.alt;
+
+			$row.attr( 'data-saved', saved.id );
+
+			if( bi.error ) {
+				show( saved.id, saved.url, saved.alt );
+				say( bi.reason || '' );
+			}
+			else {
+				say( '' );
+			}
+
+			if( $state.length && saved.id > 0 && saved.url ) $state.remove();
+		} );
+
+		if( saved.id > 0 && saved.url ) show( saved.id, saved.url, saved.alt );
+	} );
+
+} )( jQuery );

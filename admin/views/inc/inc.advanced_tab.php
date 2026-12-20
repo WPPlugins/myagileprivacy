@@ -42,7 +42,7 @@ if( !defined( 'MAP_PLUGIN_NAME' ) )
 					</div> <!-- ./ styled_radio -->
 
 					<div class="form-text">
-						<?php echo wp_kses_post( __( 'Recommended: keeps the plugin aligned with regulatory and technical updates.', 'MAP_txt' ) ); ?>
+						<?php echo wp_kses_post( __( 'Recommended: keeps the plugin and its advanced features aligned with regulatory and technical updates.', 'MAP_txt' ) ); ?>
 					</div>
 
 				</div>
@@ -140,7 +140,7 @@ if( !defined( 'MAP_PLUGIN_NAME' ) )
 						?>
 					</select>
 					
-					<p class="mt-2 lh-sm"><em><?php echo wp_kses_post( sprintf( __( 'You can change the active languages on your plan from the %1$sPrivate Area%2$s, under the <strong>My Subscription</strong> section, by clicking on <strong>Customize Languages</strong>.', 'MAP_txt' ), '<strong><a href="' . esc_url( MAP_Helpdesk_Links::get( 'private_area_app' ) ) . '" target="_blank" rel="noopener">', '</a></strong>' ) ); ?></em></p>
+					<p class="mt-2 lh-sm"><em><?php echo wp_kses_post( sprintf( __( 'You can change the active languages on your plan from the %1$sCustomer Area%2$s, under the <strong>My Subscription</strong> section, by clicking on <strong>Customize Languages</strong>.', 'MAP_txt' ), '<strong><a href="' . esc_url( MAP_Helpdesk_Links::get( 'private_area_app' ) ) . '" target="_blank" rel="noopener">', '</a></strong>' ) ); ?></em></p>
 				
 
 				</div> <!-- /.col-sm-7 -->
@@ -231,7 +231,7 @@ if( !defined( 'MAP_PLUGIN_NAME' ) )
 						?>
 					</select>
 
-					<p class="mt-2 lh-sm"><em><?php echo wp_kses_post( sprintf( __( 'You can change the active languages on your plan from the %1$sPrivate Area%2$s, under the <strong>My Subscription</strong> section, by clicking on <strong>Customize Languages</strong>.', 'MAP_txt' ), '<strong><a href="' . esc_url( MAP_Helpdesk_Links::get( 'private_area_app' ) ) . '" target="_blank" rel="noopener">', '</a></strong>' ) ); ?></em></p>
+					<p class="mt-2 lh-sm"><em><?php echo wp_kses_post( sprintf( __( 'You can change the active languages on your plan from the %1$sCustomer Area%2$s, under the <strong>My Subscription</strong> section, by clicking on <strong>Customize Languages</strong>.', 'MAP_txt' ), '<strong><a href="' . esc_url( MAP_Helpdesk_Links::get( 'private_area_app' ) ) . '" target="_blank" rel="noopener">', '</a></strong>' ) ); ?></em></p>
 
 				</div> <!-- /.col-sm-6 -->
 			</div> <!-- row -->
@@ -318,8 +318,6 @@ if( !defined( 'MAP_PLUGIN_NAME' ) )
 				</div> <!-- /.col-sm-6 -->
 			</div> <!-- row -->
 
-
-			<!-- send_ga4_event_on_consent_change moved to the Consent Statistics premium panel -->
 
 
 

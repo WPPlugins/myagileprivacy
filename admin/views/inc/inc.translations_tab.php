@@ -171,7 +171,7 @@ if( !defined( 'MAP_PLUGIN_NAME' ) )
 
 						<p>
 							<?php echo wp_kses_post( __( "Do you want to revert to the default content?", 'MAP_txt' ) ); ?> <a role="button" class="reset_lang_values"><?php echo wp_kses_post( __( "Click here to reset the current language", 'MAP_txt' ) ); ?></a><br>
-							<?php echo wp_kses_post( sprintf( __( 'You can change the active languages on your plan from the %1$sPrivate Area%2$s, under the <strong>My Subscription</strong> section, by clicking on <strong>Customize Languages</strong>.', 'MAP_txt' ), '<strong><a href="' . esc_url( MAP_Helpdesk_Links::get( 'private_area_app' ) ) . '" target="_blank" rel="noopener">', '</a></strong>' ) ); ?>
+							<?php echo wp_kses_post( sprintf( __( 'You can change the active languages on your plan from the %1$sCustomer Area%2$s, under the <strong>My Subscription</strong> section, by clicking on <strong>Customize Languages</strong>.', 'MAP_txt' ), '<strong><a href="' . esc_url( MAP_Helpdesk_Links::get( 'private_area_app' ) ) . '" target="_blank" rel="noopener">', '</a></strong>' ) ); ?>
 						</p>
 
 

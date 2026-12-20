@@ -54,11 +54,16 @@ if( !class_exists( 'MyAgilePrivacyBannerRenderer' ) )
 
 		/**
 		 * Lazy-loaded cache for cookie categories data.
-		 * Populated on first call to get_cookies_categories_data().
 		 *
 		 * @var array|null
 		 */
 		private $cookies_categories_data = null;
+
+		/** @var array|null */
+		private $default_texts = null;
+
+		/** @var array|false|null */
+		private $gpc_mark_data = null;
 
 		/**
 		 * @param array                  $the_settings
@@ -118,7 +123,6 @@ if( !class_exists( 'MyAgilePrivacyBannerRenderer' ) )
 
 		/**
 		 * Returns (and caches) the cookie categories data.
-		 * Calls get_cookie_categories_description() only once per render lifecycle.
 		 *
 		 * @return array
 		 */
@@ -352,7 +356,7 @@ if( !class_exists( 'MyAgilePrivacyBannerRenderer' ) )
 
 					if( defined( 'MAP_EXPIRED_CALLBACK_URL_DEFAULT' ) )
 					{
-						$the_url = ( $this->current_lang === 'it_IT' ) ? MAP_EXPIRED_CALLBACK_URL_IT : MAP_EXPIRED_CALLBACK_URL_DEFAULT;
+						$the_url = MyAgilePrivacy::get_expired_callback_url( $this->current_lang );
 					}
 
 					return
@@ -364,10 +368,10 @@ if( !class_exists( 'MyAgilePrivacyBannerRenderer' ) )
 				}
 				else
 				{
-					return
+					return $this->render_custom_image( $new_size,
 						'<div class="map_branded-box">'.
 							'<img src="'.esc_attr( plugin_dir_url( __DIR__ ) ).'frontend/img/map_logo_branded.svg" width="300" height="141" alt="Privacy and Consent by My Agile Privacy®">'.
-						'</div>';
+						'</div>' );
 				}
 			}
 
@@ -552,12 +556,12 @@ if( !class_exists( 'MyAgilePrivacyBannerRenderer' ) )
 
 			if( $cookie_policy_url )
 			{
-				$cookie_policy_html_inside_popup = '<a target="blank" href="'.esc_url( $cookie_policy_url ).'" tabindex="0" aria-label="Cookie Policy">'.esc_html( $t['view_the_cookie_policy'] ).'</a>';
+				$cookie_policy_html_inside_popup = '<a target="blank" href="'.esc_url( $cookie_policy_url ).'" tabindex="0" aria-label="'.esc_attr( $t['view_the_cookie_policy'] ).'">'.esc_html( $t['view_the_cookie_policy'] ).'</a>';
 			}
 
 			if( $personal_data_policy_url )
 			{
-				$personal_data_policy_html_inside_popup = '<a target="blank" href="'.esc_url( $personal_data_policy_url ).'" tabindex="0" aria-label="Personal Data Policy">'.esc_html( $t['view_the_personal_data_policy'] ).'</a>';
+				$personal_data_policy_html_inside_popup = '<a target="blank" href="'.esc_url( $personal_data_policy_url ).'" tabindex="0" aria-label="'.esc_attr( $t['view_the_personal_data_policy'] ).'">'.esc_html( $t['view_the_personal_data_policy'] ).'</a>';
 			}
 
 			if( isset( $s['cookie_policy_link'] ) && $s['cookie_policy_link'] && $cookie_policy_url )
@@ -691,7 +695,176 @@ if( !class_exists( 'MyAgilePrivacyBannerRenderer' ) )
 			return
 				'<div data-nosnippet class="'.esc_attr( $showagain_div_classes ).'" id="'.esc_attr( $s['showagain_div_id'] ).'" style="'.esc_attr( $border_radius_style ).'">'.
 					$widget_inner_html.
-				'</div>';
+				'</div>'.
+				$this->render_gpc_mark( $notify_logo_color );
+		}
+
+		/**
+		 * Texts of the browser signal mark, all from one language: the current one, else English; null when one is missing.
+		 *
+		 * @param array $keys name => lang-helper key
+		 * @return array|null
+		 */
+		private function gpc_mark_texts( $keys )
+		{
+			if( null === $this->default_texts )
+			{
+				$this->default_texts = MyAgilePrivacyLangHelper::getDefaultText();
+			}
+
+			foreach( array( $this->current_lang, 'en_US' ) as $code )
+			{
+				$out = array();
+
+				foreach( $keys as $name => $key )
+				{
+					$text = ( is_string( $code ) && isset( $this->default_texts[ $code ][ $key ] ) && is_string( $this->default_texts[ $code ][ $key ] ) ) ? $this->ccpa_text_ready( $this->default_texts[ $code ][ $key ] ) : '';
+
+					if( '' === $text )
+					{
+						$out = null;
+						break;
+					}
+
+					$out[ $name ] = $text;
+				}
+
+				if( null !== $out )
+				{
+					return $out;
+				}
+			}
+
+			return null;
+		}
+
+		/**
+		 * Data of the browser signal mark, false when the mark is not printed.
+		 *
+		 * @return array|false
+		 */
+		private function gpc_mark_data()
+		{
+			if( null !== $this->gpc_mark_data )
+			{
+				return $this->gpc_mark_data;
+			}
+
+			$this->gpc_mark_data = false;
+
+			$s = $this->the_settings;
+
+			if( !( isset( $s['pa'] ) && $s['pa'] == 1 ) )
+			{
+				return false;
+			}
+
+			$full    = $this->ccpa_text( 'optout_honored' );
+			$honored = $this->gpc_mark_texts( array( 'short' => 'gpc_mark', 'label' => 'gpc_mark_label' ) );
+
+			if( '' === $full || null === $honored )
+			{
+				return false;
+			}
+
+			$honored['full'] = $full;
+
+			$helper   = new MyAgilePrivacyRegulationHelper();
+			$variant  = MyAgilePrivacy::gpc_mark_variant( $helper );
+			$detected = null;
+
+			if( 'detected' === $variant )
+			{
+				$detected = $helper->isGpcNoSaleAdsWording() ?
+					$this->gpc_mark_texts( array( 'full' => 'gpc_detected_ads', 'short' => 'gpc_detected_mark', 'label' => 'gpc_detected_ads_label' ) ) :
+					$this->gpc_mark_texts( array( 'full' => 'gpc_detected', 'short' => 'gpc_detected_mark', 'label' => 'gpc_detected_label' ) );
+
+				if( null === $detected )
+				{
+					$variant = 'honored';
+				}
+			}
+
+			$choices = $this->gpc_mark_texts( array( 'short' => 'gpc_mark_choices', 'label' => 'gpc_mark_choices_label', 'status' => 'gpc_choices_status' ) );
+
+			$this->gpc_mark_data = array(
+				'variant'  => $variant,
+				'honored'  => $honored,
+				'detected' => $detected,
+				'choices'  => $choices,
+			);
+
+			return $this->gpc_mark_data;
+		}
+
+		/**
+		 * Returns the browser signal mark next to the consent widget and its status region, '' when it is not printed.
+		 *
+		 * @param string $notify_logo_color
+		 * @return string
+		 */
+		private function render_gpc_mark( $notify_logo_color )
+		{
+			$gpc = $this->gpc_mark_data();
+
+			if( !$gpc )
+			{
+				return '';
+			}
+
+			$s     = $this->the_settings;
+			$shown = ( 'detected' === $gpc['variant'] ) ? $gpc['detected'] : $gpc['honored'];
+			$class = 'map-gpc-pill';
+
+			switch( $s['notify_position_horizontal'] )
+			{
+				case 'left':   $class .= ' left_position';   break;
+				case 'center': $class .= ' center_position'; break;
+				case 'right':  $class .= ' right_position';  break;
+			}
+
+			$radius = isset( $s['elements_border_radius'] ) && is_scalar( $s['elements_border_radius'] ) ? max( 0, min( 99, MyAgilePrivacy::intvalPhp8( $s['elements_border_radius'] ) ) ) : 15;
+
+			$attrs = array(
+				'data-map-accent'        => MyAgilePrivacy::gpc_mark_accent( $notify_logo_color ),
+				'data-map-radius'        => (string) $radius,
+				'data-map-variant'       => $gpc['variant'],
+				'data-map-honored-full'  => $gpc['honored']['full'],
+				'data-map-honored-short' => $gpc['honored']['short'],
+				'data-map-honored-label' => $gpc['honored']['label'],
+			);
+
+			if( is_array( $gpc['detected'] ) )
+			{
+				$attrs['data-map-detected-full']  = $gpc['detected']['full'];
+				$attrs['data-map-detected-short'] = $gpc['detected']['short'];
+				$attrs['data-map-detected-label'] = $gpc['detected']['label'];
+			}
+
+			if( is_array( $gpc['choices'] ) )
+			{
+				$attrs['data-map-choices-short'] = $gpc['choices']['short'];
+				$attrs['data-map-choices-label'] = $gpc['choices']['label'];
+			}
+
+			$html = '<div id="map-gpc-mark" class="'.esc_attr( $class ).'" hidden data-nosnippet data-wg-notranslate';
+
+			foreach( $attrs as $name => $value )
+			{
+				$html .= ' '.esc_attr( $name ).'="'.esc_attr( $value ).'"';
+			}
+
+			$html .= '>'.
+				'<button type="button" class="map-gpc-mark" aria-haspopup="dialog" data-map-gpc-phase="mark">'.
+					'<span class="map-gpc-check" aria-hidden="true"></span>'.
+					'<span class="map-gpc-word map-gpc-full">'.esc_html( $shown['full'] ).'</span>'.
+					'<span class="map-gpc-word map-gpc-short">'.esc_html( $shown['short'] ).'</span>'.
+					'<span class="map-gpc-sr"> '.esc_html( $shown['label'] ).'</span>'.
+				'</button>'.
+			'</div>'.
+			'<p id="map-gpc-live" class="map-gpc-sr" role="status"></p>';
+
+			return $html;
 		}
 
 		/**
@@ -789,12 +962,12 @@ if( !class_exists( 'MyAgilePrivacyBannerRenderer' ) )
 
 			if( $cookie_policy_url )
 			{
-				$cookie_policy_html_inside_popup = '<a target="blank" href="'.esc_url( $cookie_policy_url ).'" tabindex="0" aria-label="Cookie Policy">'.esc_html( $t['view_the_cookie_policy'] ).'</a>';
+				$cookie_policy_html_inside_popup = '<a target="blank" href="'.esc_url( $cookie_policy_url ).'" tabindex="0" aria-label="'.esc_attr( $t['view_the_cookie_policy'] ).'">'.esc_html( $t['view_the_cookie_policy'] ).'</a>';
 			}
 
 			if( $personal_data_policy_url )
 			{
-				$personal_data_policy_html_inside_popup = '<a target="blank" href="'.esc_url( $personal_data_policy_url ).'" tabindex="0" aria-label="Personal Data Policy">'.esc_html( $t['view_the_personal_data_policy'] ).'</a>';
+				$personal_data_policy_html_inside_popup = '<a target="blank" href="'.esc_url( $personal_data_policy_url ).'" tabindex="0" aria-label="'.esc_attr( $t['view_the_personal_data_policy'] ).'">'.esc_html( $t['view_the_personal_data_policy'] ).'</a>';
 			}
 
 			$layer2_overflow_wrapper_class = 'map-cookielist-overflow-container';
@@ -812,10 +985,30 @@ if( !class_exists( 'MyAgilePrivacyBannerRenderer' ) )
 			$html .= '<div class="map-modal-dialog">';
 			$html .= '<div class="map-modal-content map-bar-popup '.esc_attr( $position_vars['with_css_effects_class'] ).'">';
 			$html .= '<div class="map-modal-body">';
-			$html .= '<div class="map-container-fluid map-tab-container">';
+			$html .= '<div class="map-container-fluid map-tab-container" style="'.esc_attr( MyAgilePrivacy::ccpa_accent_style( $s ) ).'">';
 
 			$html .= '<div class="map-privacy-overview">';
 			$html .= '<p class="map-h4-heading" id="map-settings-title" data-nosnippet>'.esc_html( $t['privacy_settings'] ).'</p>';
+
+			$gpc = $this->gpc_mark_data();
+
+			if( isset( $t['optout_honored'] ) && is_string( $t['optout_honored'] ) && $t['optout_honored'] !== '' )
+			{
+				if( $gpc && 'detected' === $gpc['variant'] )
+				{
+					$html .= '<p class="map-optout-status" id="map-optout-status" data-nosnippet hidden><span class="map-optout-status-honored">'.esc_html( $t['optout_honored'] ).'</span><span class="map-optout-status-detected" hidden>'.esc_html( $gpc['detected']['full'] ).'</span></p>';
+				}
+				else
+				{
+					$html .= '<p class="map-optout-status" id="map-optout-status" data-nosnippet hidden>'.esc_html( $t['optout_honored'] ).'</p>';
+				}
+			}
+
+			if( $gpc && is_array( $gpc['choices'] ) )
+			{
+				$html .= '<p class="map-gpc-choices-status" id="map-gpc-choices-status" data-nosnippet hidden>'.esc_html( $gpc['choices']['status'] ).'</p>';
+			}
+
 			$html .= '</div>';
 
 			$html .= '<p data-nosnippet style="'.esc_attr( $style_vars['composed_style_paragraph_second_layer'] ).'">';
@@ -823,39 +1016,95 @@ if( !class_exists( 'MyAgilePrivacyBannerRenderer' ) )
 			$html .= '<span class="map-modal-cookie-policy-link">'.wp_kses( $cookie_policy_html_inside_popup, MyAgilePrivacy::allowed_html_tags() ).' '.wp_kses( $personal_data_policy_html_inside_popup, MyAgilePrivacy::allowed_html_tags() ).'</span>';
 			$html .= '</p>';
 
-			$html .= '<div class="'.esc_attr( $layer2_overflow_wrapper_class ).'">';
+			$gpc_conflict_html = '';
 
-			if( $iab_tcf_context )
+			// without the California sale the notice speaks of sale and targeted advertising
+			$gpc_conflict_helper = new MyAgilePrivacyRegulationHelper();
+			$us_neutral          = ( !$gpc_conflict_helper->isCaliforniaSelected() || 'n' === MyAgilePrivacy::us_optout_variant( $gpc_conflict_helper ) );
+			$us_ads_only         = MyAgilePrivacy::us_optout_ads_only( $gpc_conflict_helper );
+			$gpc_conflict_key    = 'gpc_conflict';
+
+			foreach( array( 'gpc_conflict_a' => $us_ads_only, 'gpc_conflict_n' => $us_neutral ) as $gpc_conflict_try => $gpc_conflict_use )
 			{
-				$thirdypart_active_class = $no_cookies ? '' : 'map-wrappertab-active';
-				$iab_active_class        = $no_cookies ? 'map-wrappertab-active' : '';
-
-				if( !$no_cookies )
+				if( $gpc_conflict_use && isset( $t[ $gpc_conflict_try ] ) && is_string( $t[ $gpc_conflict_try ] ) && $t[ $gpc_conflict_try ] !== '' )
 				{
-					$html .= $this->render_iab_tabs_header(); // opens map-consent-extrawrapper + nav tabs
+					$gpc_conflict_key = $gpc_conflict_try;
+					break;
 				}
-				else
-				{
-					$html .= '<div class="map-consent-extrawrapper">'; // opens the wrapper without nav tabs
-				}
-
-				$html .= '<div id="map-privacy-cookie-thirdypart-wrapper" class="map-wrappertab '.esc_attr( $thirdypart_active_class ).' map-privacy-cookie-thirdypart-wrapper">';
 			}
 
+			if( isset( $t[ $gpc_conflict_key ] ) && is_string( $t[ $gpc_conflict_key ] ) && $t[ $gpc_conflict_key ] !== '' )
+			{
+				$gpc_conflict_html = '<p class="map-gpc-conflict" id="map-gpc-conflict" data-nosnippet hidden>'.esc_html( $t[ $gpc_conflict_key ] ).'</p>';
+			}
+
+			// the notice sits with the switches it is about: on top of the cookie list, above the tabs when the IAB ones share it
+			$gpc_conflict_in_list = ( $gpc_conflict_html !== '' && !$iab_tcf_context && !$no_cookies );
+
+			if( !$gpc_conflict_in_list )
+			{
+				$html .= $gpc_conflict_html;
+			}
+
+			$html .= $this->render_us_sensitive_note( $gpc_conflict_helper );
+
+			// the cookie list first: the confirmation speaks of the Consent Mode switches it prints
 			if( $no_cookies && !$iab_tcf_context )
 			{
-				$html .= '<p>'.esc_html( $t['layer2_nocookie'] ).'</p>';
+				$cookie_pane_html = '<p>'.esc_html( $t['layer2_nocookie'] ).'</p>';
 			}
 			else
 			{
-				$html .= $this->render_cookie_list( $position_vars['with_css_effects_class'] );
+				$cookie_pane_html = ( $gpc_conflict_in_list ? $gpc_conflict_html : '' ).$this->render_cookie_list( $position_vars['with_css_effects_class'] );
+			}
+
+			$google_switches = ( false !== strpos( $cookie_pane_html, 'map-consent-mode-preference-checkbox map-consent-google' ) );
+
+			$html .= $this->render_ccpa_confirm( $google_switches );
+
+			$iab_locked_key = $this->us_text_key( 'ccpa_iab_locked', $us_neutral, $us_ads_only );
+
+			if( $iab_tcf_context && $this->ccpa_text( $iab_locked_key ) !== '' )
+			{
+				$html .= '<p class="map-ccpa-iab-note" id="map-ccpa-iab-note" data-nosnippet hidden>'.esc_html( $this->ccpa_text( $iab_locked_key ) ).'</p>';
+			}
+
+			if( $iab_tcf_context && $this->ccpa_text( 'ccpa_iab_google_locked' ) !== '' )
+			{
+				$html .= '<p class="map-ccpa-iab-note" id="map-ccpa-iab-google-note" data-nosnippet hidden>'.esc_html( $this->ccpa_text( 'ccpa_iab_google_locked' ) ).'</p>';
+			}
+
+			if( $iab_tcf_context && $this->ccpa_text( 'ccpa_iab_google_locked_full' ) !== '' )
+			{
+				$html .= '<p class="map-ccpa-iab-note" id="map-ccpa-iab-google-full-note" data-nosnippet hidden>'.esc_html( $this->ccpa_text( 'ccpa_iab_google_locked_full' ) ).'</p>';
 			}
 
 			if( $iab_tcf_context )
 			{
-				$html .= '</div>'; // map-privacy-cookie-thirdypart-wrapper
-				$html .= '<div id="map-privacy-iab-tcf-wrapper" class="map-wrappertab '.esc_attr( $iab_active_class ).' map-privacy-iab-tcf-wrapper"></div>';
-				$html .= '</div>'; // map-consent-extrawrapper
+				$html .= $this->render_iab_sf1_notes( $gpc_conflict_helper );
+			}
+
+			if( $iab_tcf_context && $google_switches )
+			{
+				$html .= $this->render_iab_cmode_notes();
+			}
+
+			$html .= '<div class="'.esc_attr( $layer2_overflow_wrapper_class ).'">';
+
+			$extra_tabs = $this->get_layer2_extra_tabs( array(
+				'current_lang'    => $lang,
+				't'               => $t,
+				'iab_tcf_context' => $iab_tcf_context,
+				'no_cookies'      => $no_cookies,
+			) );
+
+			if( $iab_tcf_context || !empty( $extra_tabs ) )
+			{
+				$html .= $this->render_layer2_tabs( $cookie_pane_html, $iab_tcf_context, $no_cookies, $extra_tabs );
+			}
+			else
+			{
+				$html .= $cookie_pane_html;
 			}
 
 			$html .= '</div>'; // overflow-cookielist-container
@@ -876,21 +1125,651 @@ if( !class_exists( 'MyAgilePrivacyBannerRenderer' ) )
 		}
 
 		/**
-		 * Returns the IAB TCF tab navigation header HTML.
+		 * Returns the hidden note on sensitive data, '' when the answers do not call for it.
+		 *
+		 * @param MyAgilePrivacyRegulationHelper $helper
+		 * @return string
+		 */
+		private function render_us_sensitive_note( $helper )
+		{
+			$answers = $helper->getUsSensitiveAnswers();
+
+			if( !$answers['laws'] || 'yes' !== $answers['sensitive'] )
+			{
+				return '';
+			}
+
+			$text = $this->ccpa_default_text( 'us_sens_note' );
+
+			if( '' === $text )
+			{
+				return '';
+			}
+
+			return '<p class="map-us-sensitive-note" id="map-us-sensitive-note" data-nosnippet hidden>'.esc_html( $text ).'</p>';
+		}
+
+		/**
+		 * Returns the hidden notes on precise geolocation of the advertising partners, '' when it is not kept apart.
+		 *
+		 * @param MyAgilePrivacyRegulationHelper $helper
+		 * @return string
+		 */
+		private function render_iab_sf1_notes( $helper )
+		{
+			$mode = MyAgilePrivacy::iab_sf1_mode( $helper );
+
+			if( '' === $mode )
+			{
+				return '';
+			}
+
+			$html = '';
+			$text = $this->ccpa_default_text( ( 'off' === $mode ) ? 'iab_sf1_locked' : 'iab_sf1_note' );
+
+			if( '' !== $text )
+			{
+				$html .= '<p class="map-iab-sf1-note" id="map-iab-sf1-note" data-nosnippet hidden>'.esc_html( $text ).'</p>';
+			}
+
+			$all_text = ( 'separate' === $mode ) ? $this->ccpa_default_text( 'iab_sf1_all_note' ) : '';
+
+			if( '' !== $all_text )
+			{
+				$html .= '<p class="map-iab-sf1-all-note" id="map-iab-sf1-all-note" data-nosnippet hidden>'.esc_html( $all_text ).'</p>';
+			}
+
+			return $html;
+		}
+
+		/**
+		 * Returns the hidden notes above «accept all» and «reject all» of the advertising partners on the Google Consent Mode settings.
 		 *
 		 * @return string
 		 */
-		private function render_iab_tabs_header()
+		private function render_iab_cmode_notes()
+		{
+			$html = '';
+
+			if( '' !== $this->ccpa_text( 'iab_accept_all_consent_mode' ) )
+			{
+				$html .= '<p class="map-iab-cmode-note" id="map-iab-cmode-note" data-nosnippet hidden>'.$this->ccpa_text_filled( 'iab_accept_all_consent_mode' ).'</p>';
+			}
+
+			if( '' !== $this->ccpa_text( 'iab_consent_mode_gpc_off' ) )
+			{
+				$html .= '<p class="map-iab-cmode-note" id="map-iab-cmode-gpc-note" data-nosnippet hidden>'.$this->ccpa_text_filled( 'iab_consent_mode_gpc_off' ).'</p>';
+			}
+
+			return $html;
+		}
+
+		/**
+		 * Returns the key of a US text: targeted advertising only, without the California sale, or the California one.
+		 *
+		 * @param string $key
+		 * @param bool   $neutral
+		 * @param bool   $ads_only
+		 * @return string
+		 */
+		private function us_text_key( $key, $neutral, $ads_only )
+		{
+			if( $ads_only && '' !== $this->ccpa_text( $key.'_a' ) )
+			{
+				return $key.'_a';
+			}
+
+			if( $neutral && '' !== $this->ccpa_text( $key.'_n' ) )
+			{
+				return $key.'_n';
+			}
+
+			return $key;
+		}
+
+		/**
+		 * Returns the key of a fixed US consent text, in its targeted advertising only form when there is one.
+		 *
+		 * @param string $key
+		 * @param bool   $ads_only
+		 * @return string
+		 */
+		private function us_default_text_key( $key, $ads_only )
+		{
+			return ( $ads_only && '' !== $this->ccpa_default_text( $key.'_a' ) ) ? $key.'_a' : $key;
+		}
+
+		/**
+		 * Returns a fixed text of the privacy requests in the current language, in English when it is missing.
+		 *
+		 * @param string $key
+		 * @return string
+		 */
+		private function ccpa_text( $key )
+		{
+			$t = ( isset( $this->the_translations[ $this->current_lang ] ) && is_array( $this->the_translations[ $this->current_lang ] ) ) ? $this->the_translations[ $this->current_lang ] : array();
+
+			if( isset( $t[ $key ] ) && is_string( $t[ $key ] ) && $t[ $key ] !== '' )
+			{
+				return $this->ccpa_text_ready( $t[ $key ] );
+			}
+
+			if( isset( $this->the_translations['en_US'][ $key ] ) && is_string( $this->the_translations['en_US'][ $key ] ) )
+			{
+				return $this->ccpa_text_ready( $this->the_translations['en_US'][ $key ] );
+			}
+
+			return '';
+		}
+
+		/**
+		 * Returns a fixed text with the {service} placeholder turned into the element the script fills.
+		 *
+		 * @param string $key
+		 * @return string
+		 */
+		private function ccpa_text_with_service( $key )
+		{
+			return str_replace( esc_html( '{service}' ), '<span class="map-ccpa-confirm-service"></span>', esc_html( $this->ccpa_text( $key ) ) );
+		}
+
+		/**
+		 * Returns a fixed text, escaped, with the section names and the link to the Google information filled in.
+		 *
+		 * @param string $key
+		 * @return string
+		 */
+		private function ccpa_text_filled( $key )
+		{
+			$url = 'https://policies.google.com/technologies/partner-sites?hl='.$this->google_info_hl();
+
+			return strtr( esc_html( $this->ccpa_text( $key ) ), array(
+				'{iab_section}'         => esc_html( $this->ccpa_text( 'advertising_preferences' ) ),
+				'{additional_consents}' => esc_html( (string) preg_replace( '/^[\s\x{00A0}\x{202F}]+|[\s\x{00A0}\x{202F}]+$/u', '', $this->ccpa_text( 'additional_consents' ) ) ),
+				'{google_info}'         => '<a href="'.esc_url( $url ).'" target="_blank" rel="noopener">'.esc_html( $this->ccpa_text( 'google_partner_sites_title' ) ).'</a>',
+			) );
+		}
+
+		/**
+		 * Returns the language of the Google page on partner sites for the banner language, English when it is not listed.
+		 *
+		 * @return string
+		 */
+		private function google_info_hl()
+		{
+			static $hl = array(
+				'it_IT' => 'it', 'en_US' => 'en', 'fr_FR' => 'fr', 'es_ES' => 'es', 'de_DE' => 'de', 'pt_PT' => 'pt-BR', 'nl_NL' => 'nl',
+				'pl_PL' => 'pl', 'el' => 'el', 'hu_HU' => 'hu', 'nb_NO' => 'no', 'sv_SE' => 'sv', 'ru_RU' => 'ru', 'fi' => 'fi',
+				'da_DK' => 'da', 'tr_TR' => 'tr', 'cs_CZ' => 'cs', 'ro_RO' => 'ro', 'sk_SK' => 'sk', 'sl_SI' => 'sl', 'hr' => 'hr',
+				'lt_LT' => 'lt', 'lv_LV' => 'lv', 'sq_AL' => 'en', 'az' => 'en', 'bs_BA' => 'hr', 'bg_BG' => 'bg', 'ca' => 'ca',
+				'et' => 'et', 'mk_MK' => 'en', 'sr_RS' => 'sr', 'uk' => 'uk',
+			);
+
+			return ( is_string( $this->current_lang ) && isset( $hl[ $this->current_lang ] ) ) ? $hl[ $this->current_lang ] : 'en';
+		}
+
+		/**
+		 * Returns a default text of the privacy requests in the current language, in English when it is missing.
+		 *
+		 * @param string $key
+		 * @return string
+		 */
+		private function ccpa_default_text( $key )
+		{
+			if( null === $this->default_texts )
+			{
+				$this->default_texts = MyAgilePrivacyLangHelper::getDefaultText();
+			}
+
+			foreach( array( $this->current_lang, 'en_US' ) as $code )
+			{
+				if( isset( $this->default_texts[ $code ][ $key ] ) && is_string( $this->default_texts[ $code ][ $key ] ) && '' !== $this->default_texts[ $code ][ $key ] )
+				{
+					return $this->ccpa_text_ready( $this->default_texts[ $code ][ $key ] );
+				}
+			}
+
+			return '';
+		}
+
+		/**
+		 * Returns the text, or '' while it is still a placeholder.
+		 *
+		 * @param string $text
+		 * @return string
+		 */
+		private function ccpa_text_ready( $text )
+		{
+			return ( 0 === strpos( $text, '__MAP_PENDING' . '_TEXT__' ) ) ? '' : $text;
+		}
+
+		/**
+		 * Returns a consent detail text with the controller and the section link filled in; {service} and {tab} are left to the script.
+		 *
+		 * @param string $key
+		 * @param string $controller plain text
+		 * @param string $heading escaped heading, a link when the Cookie Policy has an address
+		 * @return string
+		 */
+		private function ccpa_consent_text( $key, $controller, $heading )
+		{
+			return strtr( esc_html( $this->ccpa_default_text( $key ) ), array(
+				'{service}'         => '<span class="map-ccpa-confirm-service"></span>',
+				'{controller}'      => esc_html( $controller ),
+				'{section_heading}' => $heading,
+				'{iab_section}'     => esc_html( $this->ccpa_text( 'advertising_preferences' ) ),
+			) );
+		}
+
+		/**
+		 * Returns the confirmation asked before an opt-out is withdrawn or a single service or advertising partner is allowed, always hidden.
+		 * @param bool $google_switches true when the panel prints the Google Consent Mode switches
+		 * @return string
+		 */
+		private function render_ccpa_confirm( $google_switches = false )
+		{
+			$helper   = new MyAgilePrivacyRegulationHelper();
+			$colorado = $helper->isColoradoSelected();
+			$flows    = $colorado && $helper->usConsentFlowsAvailable();
+			$neutral  = ( !$helper->isCaliforniaSelected() || 'n' === MyAgilePrivacy::us_optout_variant( $helper ) );
+			$ads_only = MyAgilePrivacy::us_optout_ads_only( $helper );
+			$iab      = $this->is_iab_tcf_context();
+
+			// without the California sale the service confirmation speaks of US state laws
+			$service_question = $this->us_text_key( 'ccpa_service_question', $neutral, $ads_only );
+			$service_gpc      = $this->us_text_key( 'ccpa_service_gpc', $neutral, $ads_only );
+			$withdraw_question = $this->us_text_key( 'ccpa_withdraw_question', $neutral, $ads_only );
+			$withdraw_gpc     = $this->us_text_key( 'ccpa_withdraw_gpc', $neutral, $ads_only );
+			$all_accept       = $this->us_text_key( 'ccpa_all_accept', $neutral, $ads_only );
+			$all_question     = $this->us_text_key( 'ccpa_all_question', $neutral, $ads_only );
+
+			// «accept all» of the advertising partners in its complete form: only with both of its texts
+			$iab_full = $iab && '' !== $this->ccpa_text( 'ccpa_iab_question_all_full' ) && '' !== $this->ccpa_text( 'ccpa_iab_all_full_details' );
+			$iab_all  = $iab_full ? 'iab-all iab-all-full' : 'iab-all';
+			// the Google Consent Mode settings are named only where the panel shows their switches
+			$iab_cmode = $iab_full && true === $google_switches && '' !== $this->ccpa_text( 'ccpa_iab_question_all_full_cmode' ) && '' !== $this->ccpa_text( 'ccpa_iab_all_full_consent_mode' );
+
+			$html  = '<div class="map-ccpa-confirm" id="map-ccpa-confirm" role="group" aria-labelledby="map-ccpa-confirm-question" data-map-ccpa-error="'.esc_attr( $this->ccpa_text( 'ccpa_account_error' ) ).'" data-map-ccpa-limit="'.esc_attr( $this->ccpa_text( 'ccpa_exception_limit' ) ).'" data-map-ccpa-all-accept="'.esc_attr( $this->ccpa_text( $all_accept ) ).'" data-map-ccpa-all-keep="'.esc_attr( $this->ccpa_text( 'ccpa_all_keep' ) ).'" data-map-refusal-review="'.esc_attr( $this->ccpa_text( 'refusal_review' ) ).'"';
+
+			if( $colorado )
+			{
+				$html .= ' data-map-ccpa-flows="'.esc_attr( $flows ? '1' : '0' ).'"';
+			}
+
+			$html .= ' data-nosnippet hidden>';
+
+			$html .= '<p class="map-ccpa-confirm-question" id="map-ccpa-confirm-question" tabindex="-1">';
+			$html .= '<span data-map-ccpa-variant="withdraw">'.esc_html( $this->ccpa_text( $withdraw_question ) ).'</span>';
+			$html .= '<span data-map-ccpa-variant="service">'.$this->ccpa_text_with_service( $service_question ).'</span>';
+			$html .= '<span data-map-ccpa-variant="all">'.esc_html( $this->ccpa_text( $all_question ) ).'</span>';
+
+			if( $colorado )
+			{
+				$html .= '<span data-map-ccpa-variant="unavailable">'.esc_html( $this->ccpa_default_text( $this->us_default_text_key( 'ccpa_consent_unavailable', $ads_only ) ) ).'</span>';
+			}
+
+			if( $iab )
+			{
+				$html .= '<span data-map-ccpa-variant="iab-vendor">'.$this->ccpa_text_with_service( 'ccpa_iab_question_vendor' ).'</span>';
+				$html .= '<span data-map-ccpa-variant="iab-purpose">'.$this->ccpa_text_with_service( 'ccpa_iab_question_purpose' ).'</span>';
+				$html .= '<span data-map-ccpa-variant="iab-all">'.esc_html( $this->ccpa_text( 'ccpa_iab_question_all' ) ).'</span>';
+			}
+
+			if( $iab_full )
+			{
+				$html .= '<span data-map-ccpa-variant="iab-all-full">'.esc_html( $this->ccpa_text( $iab_cmode ? 'ccpa_iab_question_all_full_cmode' : 'ccpa_iab_question_all_full' ) ).'</span>';
+			}
+
+			$html .= '</p>';
+
+			if( $iab_full )
+			{
+				$html .= '<p class="map-ccpa-confirm-note map-ccpa-confirm-full" id="map-ccpa-confirm-full-details" data-map-ccpa-variant="iab-all-full">'.$this->ccpa_text_filled( 'ccpa_iab_all_full_details' ).'</p>';
+
+				if( $iab_cmode )
+				{
+					$html .= '<p class="map-ccpa-confirm-note map-ccpa-confirm-full" id="map-ccpa-confirm-full-cmode" data-map-ccpa-variant="iab-all-full">'.$this->ccpa_text_filled( 'ccpa_iab_all_full_consent_mode' ).'</p>';
+				}
+			}
+
+			$html .= '<p class="map-ccpa-confirm-note map-ccpa-confirm-gpc" data-map-ccpa-variant="withdraw all">'.esc_html( $this->ccpa_text( $withdraw_gpc ) ).'</p>';
+			$html .= '<p class="map-ccpa-confirm-note map-ccpa-confirm-gpc" data-map-ccpa-variant="service">'.$this->ccpa_text_with_service( $service_gpc ).'</p>';
+
+			if( $iab )
+			{
+				$html .= '<p class="map-ccpa-confirm-note map-ccpa-confirm-gpc" data-map-ccpa-variant="iab-vendor iab-purpose iab-all">'.esc_html( $this->ccpa_text( 'ccpa_iab_gpc' ) ).'</p>';
+			}
+
+			// the details name the controller and the Cookie Policy section: only where both are there
+			if( $flows )
+			{
+				$controller = $helper->getConsentController();
+				$heading    = esc_html( $this->ccpa_default_text( 'ccpa_section_heading' ) );
+				$policy_url = $this->get_cookie_policy_url();
+
+				if( is_string( $policy_url ) && '' !== $policy_url )
+				{
+					$policy_url = preg_replace( '/#.*$/s', '', $policy_url ).'#'.MyAgilePrivacy::MAP_COOKIE_LIST_ANCHOR_ID;
+					$heading    = '<a href="'.esc_url( $policy_url ).'" target="_blank" rel="noopener">'.$heading.'</a>';
+				}
+
+				$html .= '<p class="map-ccpa-confirm-note map-ccpa-confirm-details" id="map-ccpa-confirm-details" data-map-ccpa-variant="withdraw all">'.$this->ccpa_consent_text( $this->us_default_text_key( 'ccpa_consent_details', $ads_only ), $controller, $heading ).'</p>';
+				$html .= '<p class="map-ccpa-confirm-note map-ccpa-confirm-details" id="map-ccpa-confirm-details-tab" data-map-ccpa-variant="service" data-map-ccpa-details="tab">'.$this->ccpa_consent_text( $this->us_default_text_key( 'ccpa_consent_details_service', $ads_only ), $controller, $heading ).'</p>';
+				$html .= '<p class="map-ccpa-confirm-note map-ccpa-confirm-details" id="map-ccpa-confirm-details-settings" data-map-ccpa-variant="service" data-map-ccpa-details="settings">'.$this->ccpa_consent_text( $this->us_default_text_key( 'ccpa_consent_details_service_settings', $ads_only ), $controller, $heading ).'</p>';
+
+				if( $iab )
+				{
+					$html .= '<p class="map-ccpa-confirm-note map-ccpa-confirm-details" id="map-ccpa-confirm-details-iab" data-map-ccpa-variant="iab-vendor iab-purpose iab-all">'.$this->ccpa_consent_text( $this->us_default_text_key( 'ccpa_consent_details_iab', $ads_only ), $controller, $heading ).'</p>';
+				}
+
+				if( $iab_full && '' !== $this->ccpa_default_text( 'ccpa_consent_details_iab_full' ) )
+				{
+					$html .= '<p class="map-ccpa-confirm-note map-ccpa-confirm-details" id="map-ccpa-confirm-details-iab-full" data-map-ccpa-variant="iab-all-full">'.$this->ccpa_consent_text( $this->us_default_text_key( 'ccpa_consent_details_iab_full', $ads_only ), $controller, $heading ).'</p>';
+				}
+			}
+
+			$html .= '<p class="map-ccpa-confirm-error" role="status"></p>';
+
+			$html .= '<p class="map-ccpa-confirm-buttons">';
+			$html .= '<button type="button" class="map-ccpa-confirm-button map-ccpa-confirm-yes" data-map-ccpa-variant="withdraw">'.esc_html( $this->ccpa_text( 'ccpa_withdraw_yes' ) ).'</button>';
+			$html .= '<button type="button" class="map-ccpa-confirm-button map-ccpa-confirm-yes" data-map-ccpa-variant="service">'.$this->ccpa_text_with_service( 'ccpa_service_yes' ).'</button>';
+			$html .= '<button type="button" class="map-ccpa-confirm-button map-ccpa-confirm-yes" data-map-ccpa-variant="all">'.esc_html( $this->ccpa_text( 'ccpa_all_yes' ) ).'</button>';
+
+			if( $iab )
+			{
+				$html .= '<button type="button" class="map-ccpa-confirm-button map-ccpa-confirm-yes" data-map-ccpa-variant="iab-vendor iab-purpose">'.esc_html( $this->ccpa_text( 'ccpa_iab_yes' ) ).'</button>';
+				$html .= '<button type="button" class="map-ccpa-confirm-button map-ccpa-confirm-yes" data-map-ccpa-variant="'.esc_attr( $iab_all ).'">'.esc_html( $this->ccpa_text( 'ccpa_iab_yes_all' ) ).'</button>';
+			}
+
+			$html .= '<button type="button" class="map-ccpa-confirm-button map-ccpa-confirm-no" data-map-ccpa-variant="'.esc_attr( $iab ? 'withdraw all iab-vendor iab-purpose '.$iab_all : 'withdraw all' ).'">'.esc_html( $this->ccpa_text( 'ccpa_withdraw_no' ) ).'</button>';
+			$html .= '<button type="button" class="map-ccpa-confirm-button map-ccpa-confirm-no" data-map-ccpa-variant="service">'.esc_html( $this->ccpa_text( 'ccpa_service_no' ) ).'</button>';
+
+			if( $colorado )
+			{
+				$html .= '<button type="button" class="map-ccpa-confirm-button map-ccpa-confirm-no" data-map-ccpa-variant="unavailable">'.esc_html( $this->ccpa_text( 'close' ) ).'</button>';
+			}
+
+			$html .= '</p>';
+
+			$html .= '</div>';
+
+			return $html;
+		}
+
+		/**
+		 * Returns the validated second layer tabs added through the map_layer2_tabs filter.
+		 *
+		 * @param array $context
+		 * @return array
+		 */
+		private function get_layer2_extra_tabs( $context )
+		{
+			$tabs = array();
+
+			try {
+				$filtered = apply_filters( 'map_layer2_tabs', array(), $context );
+			}
+			catch( Exception $e )
+			{
+				return $tabs;
+			}
+			catch( Error $e )
+			{
+				return $tabs;
+			}
+
+			if( !is_array( $filtered ) )
+			{
+				return $tabs;
+			}
+
+			$taken = array(
+				'map-privacy-cookie-thirdypart-wrapper' => true,
+				'map-privacy-iab-tcf-wrapper'           => true,
+			);
+
+			foreach( $filtered as $tab )
+			{
+				if( !is_array( $tab ) ||
+					!isset( $tab['id'], $tab['label'], $tab['html'] ) ||
+					!is_string( $tab['id'] ) ||
+					!is_string( $tab['label'] ) ||
+					!is_string( $tab['html'] ) )
+				{
+					continue;
+				}
+
+				if( strlen( $tab['id'] ) > 64 ||
+					!preg_match( '/\Amap-privacy-[a-z0-9]+(?:-[a-z0-9]+)*-wrapper\z/', $tab['id'] ) ||
+					isset( $taken[ $tab['id'] ] ) )
+				{
+					continue;
+				}
+
+				$label = trim( $tab['label'] );
+
+				if( $label === '' )
+				{
+					continue;
+				}
+
+				$taken[ $tab['id'] ] = true;
+
+				$tabs[] = array(
+					'id'      => $tab['id'],
+					'label'   => $label,
+					'html'    => $tab['html'],
+					'dormant' => !( isset( $tab['dormant'] ) && $tab['dormant'] === false ),
+				);
+			}
+
+			return $tabs;
+		}
+
+		/**
+		 * Returns the second layer tabs: wrapper, tab list and panels.
+		 *
+		 * @param string $cookie_pane_html
+		 * @param bool   $iab_tcf_context
+		 * @param bool   $no_cookies
+		 * @param array  $extra_tabs
+		 * @return string
+		 */
+		private function render_layer2_tabs( $cookie_pane_html, $iab_tcf_context, $no_cookies, $extra_tabs )
 		{
 			$t = $this->the_translations[ $this->current_lang ];
 
-			$html  = '<div class="map-consent-extrawrapper">';
-			$html .= '<ul class="map-wrappertab-navigation">';
-				$html .= '<li><a href="#map-privacy-cookie-thirdypart-wrapper" class="map-tab-navigation active-wrappertab-nav" role="button" tabindex="0">'.esc_html( $t['cookies_and_thirdy_part_software'] ).'</a></li>';
-				$html .= '<li><a href="#map-privacy-iab-tcf-wrapper" class="map-tab-navigation" role="button" tabindex="0">'.esc_html( $t['advertising_preferences'] ).'</a></li>';
-			$html .= '</ul>';
+			$cookie_in_nav = !( $iab_tcf_context && $no_cookies );
+
+			$panes = array();
+
+			$panes[] = array(
+				'id'      => 'map-privacy-cookie-thirdypart-wrapper',
+				'label'   => $t['cookies_and_thirdy_part_software'],
+				'html'    => $cookie_pane_html,
+				'in_nav'  => $cookie_in_nav,
+				'active'  => $cookie_in_nav,
+				'dormant' => false,
+				'extra'   => false,
+			);
+
+			if( $iab_tcf_context )
+			{
+				$panes[] = array(
+					'id'      => 'map-privacy-iab-tcf-wrapper',
+					'label'   => $t['advertising_preferences'],
+					'html'    => '',
+					'in_nav'  => true,
+					'active'  => !$cookie_in_nav,
+					'dormant' => false,
+					'extra'   => false,
+				);
+			}
+
+			foreach( $extra_tabs as $tab )
+			{
+				$panes[] = array(
+					'id'      => $tab['id'],
+					'label'   => $tab['label'],
+					'html'    => $tab['html'],
+					'in_nav'  => true,
+					'active'  => false,
+					'dormant' => $tab['dormant'],
+					'extra'   => true,
+				);
+			}
+
+			$nav_count   = 0;
+			$awake_count = 0;
+
+			foreach( $panes as $pane )
+			{
+				if( $pane['in_nav'] )
+				{
+					$nav_count++;
+
+					if( !$pane['dormant'] )
+					{
+						$awake_count++;
+					}
+				}
+			}
+
+			$with_nav = ( $nav_count >= 2 );
+
+			$html = '<div class="map-consent-extrawrapper">';
+
+			if( $with_nav )
+			{
+				$nav_class = ( $awake_count < 2 ) ? 'map-wrappertab-navigation map-tab-dormant' : 'map-wrappertab-navigation';
+
+				$html .= '<ul class="'.esc_attr( $nav_class ).'" role="tablist">';
+
+				foreach( $panes as $pane )
+				{
+					if( !$pane['in_nav'] )
+					{
+						continue;
+					}
+
+					$tab_class = $pane['active'] ? 'map-tab-navigation active-wrappertab-nav' : 'map-tab-navigation';
+
+					$html .= $pane['dormant'] ? '<li role="presentation" class="'.esc_attr( 'map-tab-dormant' ).'">' : '<li role="presentation">';
+					$html .= '<a href="#'.esc_attr( $pane['id'] ).'" id="'.esc_attr( $pane['id'].'-tab' ).'" class="'.esc_attr( $tab_class ).'" role="tab" aria-selected="'.esc_attr( $pane['active'] ? 'true' : 'false' ).'" aria-controls="'.esc_attr( $pane['id'] ).'" tabindex="'.esc_attr( $pane['active'] ? '0' : '-1' ).'">'.esc_html( $pane['label'] ).'</a>';
+					$html .= '</li>';
+				}
+
+				$html .= '</ul>';
+			}
+
+			foreach( $panes as $pane )
+			{
+				$pane_class = 'map-wrappertab '.( $pane['active'] ? 'map-wrappertab-active' : '' ).' '.$pane['id'];
+
+				if( $pane['dormant'] )
+				{
+					$pane_class .= ' map-tab-dormant';
+				}
+
+				$html .= '<div id="'.esc_attr( $pane['id'] ).'" class="'.esc_attr( $pane_class ).'"';
+
+				if( $with_nav && $pane['in_nav'] )
+				{
+					$html .= ' role="tabpanel" aria-labelledby="'.esc_attr( $pane['id'].'-tab' ).'"';
+				}
+
+				$html .= '>';
+
+				if( $pane['extra'] )
+				{
+					$html .= wp_kses( $pane['html'], $this->layer2_tab_allowed_html() );
+				}
+				else
+				{
+					$html .= $pane['html'];
+				}
+
+				$html .= '</div>';
+			}
+
+			$html .= '</div>'; // map-consent-extrawrapper
 
 			return $html;
+		}
+
+		/**
+		 * Returns the HTML allowed in the panels added through the map_layer2_tabs filter.
+		 *
+		 * @return array
+		 */
+		private function layer2_tab_allowed_html()
+		{
+			$common = array(
+				'id'               => true,
+				'class'            => true,
+				'role'             => true,
+				'hidden'           => true,
+				'tabindex'         => true,
+				'title'            => true,
+				'lang'             => true,
+				'dir'              => true,
+				'aria-label'       => true,
+				'aria-labelledby'  => true,
+				'aria-describedby' => true,
+				'aria-controls'    => true,
+				'aria-expanded'    => true,
+				'aria-hidden'      => true,
+				'aria-live'        => true,
+				'aria-atomic'      => true,
+				'aria-relevant'    => true,
+				'aria-busy'        => true,
+				'aria-pressed'     => true,
+				'aria-selected'    => true,
+				'aria-checked'     => true,
+				'aria-current'     => true,
+				'aria-disabled'    => true,
+				'aria-modal'       => true,
+				'data-nosnippet'   => true,
+				'data-*'           => true,
+			);
+
+			$tags = array(
+				'div', 'p', 'span', 'section', 'strong', 'b', 'em', 'i', 'small', 'br',
+				'ul', 'ol', 'li', 'h2', 'h3', 'h4', 'h5', 'label', 'time',
+			);
+
+			$allowed = array();
+
+			foreach( $tags as $tag )
+			{
+				$allowed[ $tag ] = $common;
+			}
+
+			$allowed['label']['for']     = true;
+			$allowed['time']['datetime'] = true;
+
+			$allowed['a'] = array_merge( $common, array(
+				'href'   => true,
+				'target' => true,
+				'rel'    => true,
+			) );
+
+			$allowed['button'] = array_merge( $common, array(
+				'type'     => true,
+				'disabled' => true,
+				'name'     => true,
+				'value'    => true,
+			) );
+
+			$allowed['input'] = array_merge( $common, array(
+				'type'     => true,
+				'name'     => true,
+				'value'    => true,
+				'checked'  => true,
+				'disabled' => true,
+			) );
+
+			return $allowed;
 		}
 
 		/**
@@ -922,6 +1801,26 @@ if( !class_exists( 'MyAgilePrivacyBannerRenderer' ) )
 			$clarity_consent_mode_options_shown   = false;
 
 			$cookies_categories_data = $this->get_cookies_categories_data();
+
+			$dc_map = MyAgilePrivacy::get_option( MAP_PLUGIN_DATA_CATEGORIES_MAP, array() );
+			$dc_map = is_array( $dc_map ) ? $dc_map : array();
+			if( null === $this->default_texts )
+			{
+				$this->default_texts = MyAgilePrivacyLangHelper::getDefaultText();
+			}
+			$dc_texts = $this->default_texts;
+			$dc_ctx = MyAgilePrivacyFrontend::data_categories_label_and_lang( $dc_texts, $lang );
+			$dc_banner_label = ( is_array( $dc_texts ) && isset( $dc_texts[ $lang ]['data_categories_label_banner'] ) ) ? $dc_texts[ $lang ]['data_categories_label_banner'] : null;
+			if( is_string( $dc_banner_label ) && '' !== trim( $dc_banner_label ) )
+			{
+				$dc_ctx['label'] = $dc_banner_label;
+			}
+			$dc     = array(
+				'map'   => $dc_map,
+				'label' => $dc_ctx['label'],
+				'lang2' => $dc_ctx['lang2'],
+				'more'  => MyAgilePrivacyFrontend::data_categories_more_info_label( $dc_texts, $lang ),
+			);
 
 			$all_remote_ids = array();
 			$html           = '';
@@ -1015,7 +1914,8 @@ if( !class_exists( 'MyAgilePrivacyBannerRenderer' ) )
 						$is_disabled_text,
 						$this_to_show_consent_mode,
 						$this_to_show_microsoft_consent_mode,
-						$this_to_show_clarity_consent_mode
+						$this_to_show_clarity_consent_mode,
+						$dc
 					);
 				}
 			}
@@ -1047,6 +1947,7 @@ if( !class_exists( 'MyAgilePrivacyBannerRenderer' ) )
 		 * @param bool   $this_to_show_consent_mode
 		 * @param bool   $this_to_show_microsoft_consent_mode
 		 * @param bool   $this_to_show_clarity_consent_mode
+		 * @param array  $dc Data categories context: map, label, lang2, more
 		 * @return string
 		 */
 		private function render_cookie_item(
@@ -1070,7 +1971,8 @@ if( !class_exists( 'MyAgilePrivacyBannerRenderer' ) )
 			$is_disabled_text,
 			$this_to_show_consent_mode,
 			$this_to_show_microsoft_consent_mode,
-			$this_to_show_clarity_consent_mode
+			$this_to_show_clarity_consent_mode,
+			$dc
 		)
 		{
 			$s = $this->the_settings;
@@ -1102,6 +2004,9 @@ if( !class_exists( 'MyAgilePrivacyBannerRenderer' ) )
 
 			$html .= '<div class="map-tab-content'.esc_attr( $this_extra_content_class ).'" style="'.esc_attr( $this_content_display ).'">';
 			$html .= '<div data-nosnippet class="map-tab-pane map-fade">'.wp_kses_post( (string) $value['post_content'] ).'</div>';
+
+			$has_text = ( is_string( $cookie_display_title ) && '' !== $cookie_display_title ) || ( is_string( $value['post_content'] ) && '' !== $value['post_content'] );
+			$html .= MyAgilePrivacyFrontend::render_data_categories_details( isset( $value['post_meta'] ) ? $value['post_meta'] : null, $dc['map'], $dc['label'], $dc['more'], $dc['lang2'], $has_text, $cookie_display_title );
 
 			if( isset( $s['pa'] ) && $s['pa'] == 1 && $this_to_show_clarity_consent_mode && is_array( $this->clarity_consent_mode_consents ) )
 			{
@@ -1231,14 +2136,19 @@ if( !class_exists( 'MyAgilePrivacyBannerRenderer' ) )
 			}
 			else
 			{
-				$about_url = 'https://www.myagileprivacy.com/en/you-are-visiting-from-a-trusted-site/?utm_source=referral&utm_medium=plugin-pro&utm_campaign=customize';
-				$about_url_basic = 'https://www.myagileprivacy.com/en/?utm_source=referral&utm_medium=plugin-pro&utm_campaign=customize_free';
+				$about_paths = array(
+					'it'    => 'about/',
+					'en'    => 'you-are-visiting-from-a-trusted-site/',
+					'fr'    => 'vous-venez-d-un-site-de-confiance/',
+					'de'    => 'vertrauenswuerdige-website/',
+					'es'    => 'vienes-de-un-sitio-de-confianza/',
+					'pt-br' => 'voce-veio-de-um-site-confiavel/',
+				);
 
-				if( $this->current_lang && $this->current_lang == 'it_IT' )
-				{
-					$about_url = 'https://www.myagileprivacy.com/about/?utm_source=referral&utm_medium=plugin-pro&utm_campaign=customize';
-					$about_url_basic = 'https://www.myagileprivacy.com/?utm_source=referral&utm_medium=plugin-pro&utm_campaign=customize_free';
-				}
+				$site_lang = MyAgilePrivacy::get_site_language( $this->current_lang );
+
+				$about_url = 'https://www.myagileprivacy.com/' . $site_lang . '/' . $about_paths[ $site_lang ] . '?utm_source=referral&utm_medium=plugin-pro&utm_campaign=customize';
+				$about_url_basic = 'https://www.myagileprivacy.com/' . $site_lang . '/?utm_source=referral&utm_medium=plugin-pro&utm_campaign=customize_free';
 
 				if( $is_pro )
 				{
@@ -1308,6 +2218,45 @@ if( !class_exists( 'MyAgilePrivacyBannerRenderer' ) )
 		    }
 
 			return '<style type="text/css">'.esc_attr( $custom_css ).'</style>'.PHP_EOL;
+		}
+
+		/**
+		 * Returns the customer image block, or the given fallback if not applicable.
+		 *
+		 * @param string $new_size
+		 * @param string $fallback
+		 * @return string
+		 */
+		private function render_custom_image( $new_size, $fallback )
+		{
+			$s = $this->the_settings;
+
+			if( $new_size !== 'mapSizeWideBranded' ) return $fallback;
+			if( !( isset( $s['pa'] ) && $s['pa'] ) ) return $fallback;
+			if( isset( $this->rconfig['expired_60_days'] ) && $this->rconfig['expired_60_days'] ) return $fallback;
+			if( !isset( $s['banner_image_id'] ) || !is_scalar( $s['banner_image_id'] ) ) return $fallback;
+
+			$id = MyAgilePrivacy::intvalPhp8( $s['banner_image_id'] );
+
+			if( $id <= 0 || !MAP_Banner_Image::renderable( $id ) ) return $fallback;
+
+			$src = wp_get_attachment_image_src( $id, 'full' );
+
+			if( !is_array( $src ) || empty( $src[0] ) || !is_string( $src[0] ) ) return $fallback;
+
+			$srcset = wp_get_attachment_image_srcset( $id, 'full' );
+
+			return
+				'<div class="map_branded-box map_branded-custom">'.
+					'<img class="map_branded-img skip-lazy no-lazy" data-no-lazy="1" data-skip-lazy="1"'.
+						' src="'.esc_url( $src[0] ).'"'.
+						( ( is_string( $srcset ) && $srcset !== '' ) ? ' srcset="'.esc_attr( $srcset ).'"' : '' ).
+						' sizes="'.esc_attr( '(max-width: 450px) 160px, (max-width: 1024px) 150px, 300px' ).'"'.
+						' width="'.esc_attr( isset( $src[1] ) ? MyAgilePrivacy::intvalPhp8( $src[1] ) : 300 ).'"'.
+						' height="'.esc_attr( isset( $src[2] ) ? MyAgilePrivacy::intvalPhp8( $src[2] ) : 141 ).'"'.
+						' alt="'.esc_attr( MAP_Banner_Image::alt( $id ) ).'"'.
+						' loading="lazy" decoding="async">'.
+				'</div>';
 		}
 	}
 }

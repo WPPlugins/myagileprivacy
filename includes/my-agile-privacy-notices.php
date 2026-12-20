@@ -69,8 +69,6 @@ add_action( 'admin_init', 'map_sync_cmv2_notice' );
 
 /**
  * Keeps the Consent Mode v2 admin notice in sync on admin_init.
- * Condition-driven: shown while Consent Mode v2 is neither enabled nor bypassed,
- * removed as soon as the condition is resolved.
  */
 function map_sync_cmv2_notice() {
     if ( ! current_user_can( 'manage_options' ) )       { return; }
@@ -127,8 +125,68 @@ function map_sync_advanced_required_notice() {
         $manager->remove( 'map_advanced_required' );
     }
 
-    // The trigger that would clear it is not loaded when the integration is off.
+    // not cleared elsewhere when the integration is off
     if ( ! $integration_on ) {
         $manager->remove( 'map_advanced_state' );
+    }
+}
+
+add_action( 'admin_init', 'map_sync_us_sensitive_notices' );
+
+/**
+ * Keeps the notices about the US state answers in sync on admin_init.
+ */
+function map_sync_us_sensitive_notices() {
+    if ( defined( 'DOING_AJAX' ) && DOING_AJAX )                         { return; }
+    if ( ! class_exists( 'MAP_Admin_Notice_Manager' ) )                  { return; }
+    if ( ! class_exists( 'MyAgilePrivacyAdmin' ) || ! MyAgilePrivacy::map_can_edit() ) { return; }
+
+    $manager     = MAP_Admin_Notice_Manager::instance();
+    $helper      = new MyAgilePrivacyRegulationHelper();
+    $cpa_due     = in_array( 'name', $helper->usConsentFlowsMissing(), true );
+    $cpa_text    = $cpa_due ? __( 'Enter the legal name of the business or other controller responsible for the processing in step 3 (Identity): the consent request identifies that controller to the visitor.', 'MAP_txt' ) : '';
+    $cpa_link    = admin_url( 'edit.php?post_type=' . MAP_POST_TYPE_COOKIES . '&page=' . MAP_POST_TYPE_COOKIES . '_guided_wizard#map_usq_cpa' );
+    $cpa_label   = __( 'Go to step 3', 'MAP_txt' );
+
+    map_sync_us_sensitive_notice( $manager, 'map_us_cpa_flows_off', $cpa_due, $cpa_text, $cpa_link, $cpa_label );
+}
+
+/**
+ * Adds or removes one persistent notice, rewriting it only when its arguments change.
+ */
+function map_sync_us_sensitive_notice( $manager, $id, $due, $message, $link = '', $link_text = '' ) {
+    if ( ! $due ) {
+        if ( $manager->has( $id ) ) {
+            $manager->remove( $id );
+        }
+        return;
+    }
+
+    $html = esc_html( $message );
+
+    if ( '' !== $link && '' !== $link_text ) {
+        $html .= ' <a href="' . esc_url( $link ) . '">' . esc_html( $link_text ) . '</a>';
+    }
+
+    $args = array(
+        'type'             => 'warning',
+        'message'          => $html,
+        'dismissible'      => false,
+        'capability'       => MyAgilePrivacy::get_capability( 'options' ),
+        'map_screens_only' => true,
+    );
+
+    $stored  = $manager->get( $id );
+    $current = is_array( $stored );
+
+    foreach ( $args as $key => $value ) {
+        if ( ! $current || ! array_key_exists( $key, $stored ) || $stored[ $key ] !== $value ) {
+            $current = false;
+            break;
+        }
+    }
+
+    if ( ! $current ) {
+        $manager->add( $id, $args );
     }
 }

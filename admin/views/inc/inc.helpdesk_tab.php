@@ -203,8 +203,8 @@ $policy_customization = MAP_Helpdesk_Links::get( 'policy_assistant' );
 						<div class="col-2 align-self-center"><i class="fa-solid fa-user-lock fa-2xl orange-icon"></i></div>
 						<div class="col-10">
 							<h5><?php echo wp_kses_post( __( 'Subscription management and bulk operations', 'MAP_txt' ) ); ?></h5>
-							<p><?php echo wp_kses_post( __( "Discover how to manage your subscription and multiple installations through the dedicated private area.", 'MAP_txt' ) ); ?></p>
-							<a target="_blank" href="<?php echo esc_attr( $sito_area_privata_url ); ?>" class="btn btn-outline-orange"><?php echo wp_kses_post( __( "Go to the guide related to the private area.", 'MAP_txt' ) ); ?></a>
+							<p><?php echo wp_kses_post( __( "Discover how to manage your subscription and multiple installations through the dedicated Customer Area.", 'MAP_txt' ) ); ?></p>
+							<a target="_blank" href="<?php echo esc_attr( $sito_area_privata_url ); ?>" class="btn btn-outline-orange"><?php echo wp_kses_post( __( "Go to the guide related to the Customer Area.", 'MAP_txt' ) ); ?></a>
 						</div>
 					</div>
 				</div>	

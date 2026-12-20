@@ -83,7 +83,7 @@ endif;
 	endif;
 	?>
 
-	<form action="admin-ajax.php" method="post" id="map_user_settings_form">
+	<form action="admin-ajax.php" method="post" id="map_user_settings_form" novalidate>
 		<input type="hidden" name="action" value="update_admin_settings_form" id="action" />
 		<?php
 			if( function_exists( 'wp_nonce_field' ) )

@@ -13,7 +13,7 @@ final class MAP_Update_Checker {
         add_filter( 'pre_set_site_transient_update_plugins', array( $this, 'check_for_update' ), 20 );
         add_filter( 'plugins_api',                           array( $this, 'plugin_info' ),      20, 3 );
 
-        // the link is refreshed before the core puts the site in maintenance for the update
+        // the link is refreshed before the update starts
         add_action( 'pre_auto_update',                 array( $this, 'refresh_before_auto_update' ), 10, 2 );
         add_action( 'wp_ajax_update-plugin',           array( $this, 'refresh_before_update' ), 0 );
         add_action( 'admin_action_upgrade-plugin',     array( $this, 'refresh_before_update' ) );
@@ -58,7 +58,7 @@ final class MAP_Update_Checker {
 
         if ( ! in_array( $basename, $plugins, true ) ) { return; }
 
-        // the core checks its own nonce right after this: only a valid one lets the sync start
+        // only a valid core nonce starts the sync
         $nonce = '';
 
         if ( isset( $_REQUEST['_wpnonce'] ) && is_string( $_REQUEST['_wpnonce'] ) ) {
@@ -76,8 +76,7 @@ final class MAP_Update_Checker {
     }
 
     /**
-     * Swaps the package of an update of the advanced plugin for a link that can still be used:
-     * the one stored in the update transient may be hours old.
+     * Swaps the package of an update of the advanced plugin for a fresh link.
      *
      * @param  array $options  Upgrader package options.
      * @return array

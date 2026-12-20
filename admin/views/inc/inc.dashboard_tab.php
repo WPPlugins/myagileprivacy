@@ -78,19 +78,28 @@ $caller = 'dashboardOptionsWrapper';
 					<?php
 
 						$list    = isset( $regulation_selected ) ? $regulation_selected : array();
+						$suspended_list = ( isset( $regulation_suspended ) && is_array( $regulation_suspended ) ) ? $regulation_suspended : array();
 						$max     = 7; //how many to show
 						$total   = count( $list );
 						$visible = array_slice( $list, 0, $max );
 						$hidden  = $total > $max ? array_slice( $list, $max ) : array();
+
+						foreach( $hidden as $hidden_key => $hidden_reg )
+						{
+							if( in_array( $hidden_reg, $suspended_list, true ) )
+							{
+								$hidden[ $hidden_key ] = $hidden_reg . ' (' . _x( 'suspended', 'regulation status', 'MAP_txt' ) . ')';
+							}
+						}
 					?>
 
 					<?php if( ! empty($list) ) : ?>
 						<div class="mt-3 d-flex flex-wrap gap-2">
-						<?php foreach( $visible as $reg ) : ?>
+						<?php foreach( $visible as $reg ) : $map_reg_suspended = in_array( $reg, $suspended_list, true ); if( $map_reg_suspended ) { MyAgilePrivacyAdmin::map_print_suspended_open(); } ?>
 							<span class="badge rounded-pill bg-primary">
 							<?php echo esc_html( $reg ); ?>
 							</span>
-						<?php endforeach; ?>
+						<?php if( $map_reg_suspended ) { MyAgilePrivacyAdmin::map_print_suspended_close(); } endforeach; ?>
 
 						<?php if( ! empty( $hidden ) ) : ?>
 							<button type="button" class="badge rounded-pill bg-secondary border-0"

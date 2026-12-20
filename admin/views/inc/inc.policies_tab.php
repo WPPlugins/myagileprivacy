@@ -357,6 +357,34 @@ if( !defined( 'MAP_PLUGIN_NAME' ) )
 			<?php map_render_help_fox( 'options_guide', 'policies' ); ?>
 		</div> <!-- consistent-box -->
 
+		<?php
+			$map_us_links_on = MyAgilePrivacyAdmin::map_us_links_on();
+
+			if( !empty( $map_us_links_on ) ):
+				$map_us_link_shortcodes = MyAgilePrivacyAdmin::map_us_link_shortcodes();
+		?>
+
+		<div class="consistent-box">
+			<h4 class="mb-4">
+				<i class="fa-solid fa-flag-usa" aria-hidden="true"></i>
+				<?php echo esc_html( __( 'U.S. state privacy links', 'MAP_txt' ) ); ?>
+			</h4>
+
+			<div class="row mb-4">
+				<div class="col-sm-12">
+					<?php /* translators: shown above the list of active U.S. state privacy link shortcodes; the shortcodes go in the site-wide header or footer, not on one page */ echo esc_html( __( 'Place these shortcodes in your site\'s header or footer, so the links appear on every page and are as visible as the other links next to them.', 'MAP_txt' ) ); ?><br>
+					<?php foreach( $map_us_links_on as $map_us_link_kind ) : ?>
+					<br>
+					<?php echo esc_html( $map_us_link_shortcodes[ $map_us_link_kind ][0] ); ?><br>
+					<code><?php echo esc_html( $map_us_link_shortcodes[ $map_us_link_kind ][1] ); ?></code><br>
+					<?php endforeach; ?>
+					<br>
+					<?php echo esc_html( __( 'The text and the address of the links follow your answers in the Policy Assistant and the language of the page.', 'MAP_txt' ) ); ?>
+				</div>
+			</div>
+		</div> <!-- consistent-box -->
+
+		<?php endif; ?>
 
 		<?php
 
@@ -384,16 +412,19 @@ if( !defined( 'MAP_PLUGIN_NAME' ) )
 								$MyAgilePrivacyRegulationHelper = new MyAgilePrivacyRegulationHelper();
 
 								$regulation_selected = $MyAgilePrivacyRegulationHelper->getRegulationsSelected( true );
+								$regulation_suspended = $MyAgilePrivacyRegulationHelper->getRegulationsSuspended( true );
 
 								if( count( $regulation_selected ) > 0 )
 								{
 									foreach( $regulation_selected as $reg )
 									{
+										$map_reg_suspended = in_array( $reg, $regulation_suspended, true );
+										if( $map_reg_suspended ) { MyAgilePrivacyAdmin::map_print_suspended_open(); }
 										?>
 											<span class="badge rounded-pill bg-primary">
 												<?php echo esc_html( $reg ); ?>
 											</span>
-										<?php
+										<?php if( $map_reg_suspended ) { MyAgilePrivacyAdmin::map_print_suspended_close(); }
 									}
 								}
 								else

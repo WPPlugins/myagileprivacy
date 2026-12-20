@@ -98,7 +98,7 @@ if( !defined( 'MAP_PLUGIN_NAME' ) )
 
 			</div> <!-- row -->
 
-			<!-- NEW banner width -->
+			<!-- banner width -->
 			<div class="row mb-4">
 
 				<label for="cookie_banner_size_field" class="col-sm-5 col-form-label">
@@ -112,7 +112,7 @@ if( !defined( 'MAP_PLUGIN_NAME' ) )
 						<small><?php echo wp_kses_post( __( 'Premium Feature', 'MAP_txt' ) ); ?></small><br>
 					</span>
 
-					<div class="<?php if( isset( $the_settings['pa'] ) && $the_settings['pa'] != 1){echo 'forbiddenArea"';} ?>">
+					<div class="<?php if( isset( $the_settings['pa'] ) && $the_settings['pa'] != 1){echo 'forbiddenArea';} ?>">
 
 						<select
 							name="cookie_banner_size_field"<?php MyAgilePrivacyAdmin::print_ab_lock_attrs( $map_ab_locked, 'map-ab-locked-banner' ); ?>
@@ -142,6 +142,69 @@ if( !defined( 'MAP_PLUGIN_NAME' ) )
 					<div class="form-text">
 						<?php echo wp_kses_post( __( 'Layout of the cookie banner. With the Big or Boxed sizes you can also choose the horizontal position.', 'MAP_txt' ) ); ?>
 					</div>
+				</div> <!-- col-sm-7 -->
+			</div> <!-- row -->
+
+			<?php
+				$map_bi_paid     = ( isset( $the_settings['pa'] ) && $the_settings['pa'] == 1 );
+				$map_bi_id       = ( isset( $the_settings['banner_image_id'] ) && is_scalar( $the_settings['banner_image_id'] ) ) ? MyAgilePrivacy::intvalPhp8( $the_settings['banner_image_id'] ) : 0;
+				$map_bi_ok       = ( $map_bi_id > 0 && MAP_Banner_Image::renderable( $map_bi_id ) );
+				$map_bi_url      = $map_bi_ok ? wp_get_attachment_image_url( $map_bi_id, 'medium' ) : '';
+				$map_bi_upload   = current_user_can( 'upload_files' );
+				$map_bi_shown    = ( !$map_bi_paid || $the_settings['cookie_banner_size'] === 'sizeWideBranded' );
+				$map_bi_limits   = MAP_Banner_Image::limits();
+				$map_bi_describe = 'map-banner-image-help' . ( $map_bi_upload ? '' : ' map-banner-image-upload' ) . ( $map_ab_locked ? ' map-ab-locked-banner' : '' );
+			?>
+			<div class="row mb-4 cookie_banner_size<?php echo esc_attr( $map_bi_shown ? '' : ' displayNone' ); ?>" data-value="sizeWideBranded" id="map-banner-image-row" data-saved="<?php echo esc_attr( $map_bi_id ); ?>" data-saved-url="<?php echo esc_url( is_string( $map_bi_url ) ? $map_bi_url : '' ); ?>" data-logo-url="<?php echo esc_url( plugin_dir_url( dirname( __DIR__ ) ) . 'img/map_logo_branded.svg' ); ?>">
+
+				<div class="col-sm-5 col-form-label" id="map-banner-image-label">
+					<?php echo esc_html__( 'Banner image', 'MAP_txt' ); ?>
+				</div>
+
+				<div class="col-sm-7">
+
+					<span class="translate-middle-y badge rounded-pill forbiddenWarning bg-danger <?php echo esc_attr( $map_bi_paid ? 'd-none' : '' ); ?>">
+						<small><?php echo wp_kses_post( __( 'Premium Feature', 'MAP_txt' ) ); ?></small><br>
+					</span>
+
+					<div class="<?php echo esc_attr( $map_bi_paid ? '' : 'forbiddenArea' ); ?>" role="group" aria-labelledby="map-banner-image-label">
+
+						<input type="hidden" name="banner_image_id_field" id="banner_image_id_field" value="<?php echo esc_attr( $map_bi_id ); ?>"<?php if( $map_ab_locked ){ echo ' disabled'; } ?>>
+
+						<div class="map-banner-image-thumb" id="map-banner-image-thumb">
+							<?php if( $map_bi_ok && is_string( $map_bi_url ) && $map_bi_url !== '' ) : ?>
+								<img src="<?php echo esc_url( $map_bi_url ); ?>" alt="<?php echo esc_attr( MAP_Banner_Image::alt( $map_bi_id ) ); ?>">
+							<?php endif; ?>
+						</div>
+
+						<button type="button" class="btn btn-sm btn-outline-secondary map-banner-image-choose" id="map-banner-image-choose" aria-describedby="<?php echo esc_attr( $map_bi_describe ); ?>"<?php if( !$map_bi_paid ){ echo ' data-map-lock-license="1"'; } if( !$map_bi_upload ){ echo ' data-map-lock-upload="1"'; } if( $map_ab_locked ){ echo ' data-map-lock-ab="1"'; } if( !$map_bi_paid || !$map_bi_upload || $map_ab_locked ){ echo ' disabled'; } ?>>
+							<?php echo esc_html__( 'Choose image', 'MAP_txt' ); ?>
+						</button>
+
+						<button type="button" class="btn btn-sm btn-outline-secondary map-banner-image-remove" id="map-banner-image-remove" aria-describedby="<?php echo esc_attr( $map_ab_locked ? 'map-banner-image-help map-ab-locked-banner' : 'map-banner-image-help' ); ?>"<?php if( !$map_bi_paid ){ echo ' data-map-lock-license="1"'; } if( $map_ab_locked ){ echo ' data-map-lock-ab="1"'; } if( !$map_bi_paid || $map_ab_locked ){ echo ' disabled'; } ?>>
+							<?php echo esc_html__( 'Remove image', 'MAP_txt' ); ?>
+						</button>
+
+					</div>
+
+					<div class="form-text" id="map-banner-image-help">
+						<?php /* translators: %1$d is the minimum width in pixels, %2$d the recommended width, %3$d the maximum file size in kilobytes. */ echo esc_html( sprintf( __( 'Replaces the My Agile Privacy® logo when the banner size is Big and Branded. Use a JPEG, PNG or WebP image without animation, at least %1$d pixels wide (%2$d recommended), from square to four times as wide as it is tall, and no larger than %3$d KB. The alternative text is the one set in the Media Library.', 'MAP_txt' ), $map_bi_limits['min_width'], $map_bi_limits['recommended_width'], $map_bi_limits['max_kb'] ) ); ?>
+					</div>
+
+					<?php if( !$map_bi_upload ) : ?>
+						<div class="form-text" id="map-banner-image-upload">
+							<?php echo esc_html__( 'Your account cannot use files from the Media Library, so you cannot choose a new image.', 'MAP_txt' ); ?>
+						</div>
+					<?php endif; ?>
+
+					<?php if( $map_bi_id > 0 && !$map_bi_ok ) : ?>
+						<div class="form-text map-banner-image-state" id="map-banner-image-state">
+							<?php echo esc_html__( 'The image is no longer available: the banner shows the My Agile Privacy® logo.', 'MAP_txt' ); ?>
+						</div>
+					<?php endif; ?>
+
+					<div class="map-banner-image-alert" id="map-banner-image-alert" role="alert"></div>
+
 				</div> <!-- col-sm-7 -->
 			</div> <!-- row -->
 
@@ -197,7 +260,7 @@ if( !defined( 'MAP_PLUGIN_NAME' ) )
 
 			</div>
 
-			<!-- NEW banner position -->
+			<!-- banner position -->
 
 			<div class="row mb-4">
 				<label for="floating_banner_field" class="col-sm-5 col-form-label">
@@ -223,7 +286,7 @@ if( !defined( 'MAP_PLUGIN_NAME' ) )
 			</div> <!-- row -->
 
 
-			<!-- NEW banner shadow -->
+			<!-- banner shadow -->
 			<div class="row mb-4">
 				<label for="cookie_banner_shadow_field" class="col-sm-5 col-form-label">
 					<?php echo wp_kses_post( __( 'Cookie Banner Shadow', 'MAP_txt' ) ); ?>
@@ -248,7 +311,7 @@ if( !defined( 'MAP_PLUGIN_NAME' ) )
 				</div> <!-- col-sm-7 -->
 			</div> <!-- row -->
 
-			<!-- NEW banner radius -->
+			<!-- banner radius -->
 			<div class="row mb-4">
 				<label for="elements_border_radius_field" class="col-sm-5 col-form-label">
 					<?php echo wp_kses_post( __( 'Elements Border Radius', 'MAP_txt' ) ); ?>
@@ -272,7 +335,7 @@ if( !defined( 'MAP_PLUGIN_NAME' ) )
 				</div> <!-- col-sm-7 -->
 			</div> <!-- row -->
 
-			<!-- NEW banner width -->
+			<!-- banner width -->
 			<div class="row mb-4">
 				<label for="cookie_banner_animation_field" class="col-sm-5 col-form-label">
 					<?php echo wp_kses_post( __( 'Banner Animation Effect', 'MAP_txt' ) ); ?>
@@ -295,7 +358,7 @@ if( !defined( 'MAP_PLUGIN_NAME' ) )
 				</div> <!-- col-sm-7 -->
 			</div> <!-- row -->
 
-			<!-- NEW banner title -->
+			<!-- banner title -->
 			<div class="row mb-4">
 				<span id="title_is_on_field_caption" class="col-sm-5 col-form-label">
 					<?php echo wp_kses_post( __( 'Enable banner heading', 'MAP_txt' ) ); ?>
@@ -488,7 +551,7 @@ if( !defined( 'MAP_PLUGIN_NAME' ) )
 				</div> <!-- /.col-sm-6 -->
 			</div> <!-- row -->
 
-			<!-- NEW font size banner -->
+			<!-- font size banner -->
 			<div class="row mb-4">
 				<label for="text_size_field" class="col-sm-5 col-form-label">
 					<?php echo wp_kses_post( __( 'Cookie Banner Font Size', 'MAP_txt' ) ); ?>
@@ -513,7 +576,7 @@ if( !defined( 'MAP_PLUGIN_NAME' ) )
 				</div> <!-- col-sm-7 -->
 			</div> <!-- row -->
 
-			<!-- NEW line height banner -->
+			<!-- line height banner -->
 			<div class="row mb-4">
 				<label for="text_lineheight_field" class="col-sm-5 col-form-label">
 					<?php echo wp_kses_post( __( 'Cookie Banner Line Height', 'MAP_txt' ) ); ?>
@@ -674,13 +737,13 @@ if( !defined( 'MAP_PLUGIN_NAME' ) )
 				<p>
 
 					<strong><?php
-						echo wp_kses_post( __( 'Attention: We strongly recommend keeping the background colors of the buttons aligned and identical.', 'MAP_txt' ) );
+						echo wp_kses_post( __( 'Attention: We strongly recommend using the same text and background colors for all the buttons.', 'MAP_txt' ) );
 					?></strong>
 
 					<br>
 
 					<?php
-						echo wp_kses_post( __( 'Using different colors might be perceived as a "dark pattern," potentially misleading users and conflicting with privacy regulations. To ensure the highest level of compliance for your site, please consider using the same background color.', 'MAP_txt' ) );
+						echo wp_kses_post( __( 'Using different colors might be perceived as a "dark pattern," potentially misleading users and conflicting with privacy regulations. Please consider using the same colors for all the buttons.', 'MAP_txt' ) );
 					?>
 
 				</p>
@@ -900,7 +963,7 @@ if( !defined( 'MAP_PLUGIN_NAME' ) )
 			<small><?php echo wp_kses_post( __( 'Premium Feature', 'MAP_txt' ) ); ?></small>
 		</span>
 
-		<div class="consistent-box <?php if( isset( $the_settings['pa'] ) && $the_settings['pa'] != 1){echo 'forbiddenArea"';} ?>">
+		<div class="consistent-box <?php if( isset( $the_settings['pa'] ) && $the_settings['pa'] != 1){echo 'forbiddenArea';} ?>">
 			<h4 class="mb-4">
 				<i class="fa-solid fa-circle-exclamation"></i>
 				<?php echo wp_kses_post( __( 'Notification bar', 'MAP_txt' ) ); ?>
@@ -1025,7 +1088,7 @@ if( !defined( 'MAP_PLUGIN_NAME' ) )
 			<small><?php echo wp_kses_post( __( 'Premium Feature', 'MAP_txt' ) ); ?></small>
 		</span>
 
-		<div class="consistent-box <?php if( isset( $the_settings['pa'] ) && $the_settings['pa'] != 1){echo 'forbiddenArea"';} ?>">
+		<div class="consistent-box <?php if( isset( $the_settings['pa'] ) && $the_settings['pa'] != 1){echo 'forbiddenArea';} ?>">
 			<h4 class="mb-4">
 				<i class="fa-solid fa-font"></i>
 				<?php echo wp_kses_post( __( 'Blocked content widget', 'MAP_txt' ) ); ?>

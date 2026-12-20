@@ -46,6 +46,9 @@ if( function_exists( 'wp_cache_add_non_persistent_groups' ) )
 
 // Load plugin defines
 require_once dirname( __FILE__ ) . '/../includes/my-agile-privacy-defines.php';
+require_once dirname( __FILE__ ) . '/../includes/my-agile-privacy-optout-cookies.php';
+require_once dirname( __FILE__ ) . '/../includes/my-agile-privacy-consent-cookie.php';
+require_once dirname( __FILE__ ) . '/../includes/my-agile-privacy-consent-state.php';
 
 if( !headers_sent() )
 {
@@ -54,27 +57,19 @@ if( !headers_sent() )
 	header( 'Access-Control-Allow-Origin: *' );
 }
 
-// ============================================================
 // Diagnostic echo mode.
-// ============================================================
 
 $map_api_debug = false;
 
-// ============================================================
 // MULTISITE: the site was already resolved by WordPress from host and path
-// ============================================================
 
 $map_options_table = $wpdb->options;
 $map_api_blog_id   = ( is_multisite() && get_current_blog_id() > 1 ) ? get_current_blog_id() : 0;
 
-// ============================================================
 // DB HELPERS
-// ============================================================
 
 /**
- * Reads an option value directly from the DB, bypassing WordPress filters.
- * Uses an in-memory cache to avoid repeated queries within the same request.
- * Compatible with multisite via the global $map_options_table.
+ * Reads an option value from the database.
  *
  * @param string $option_name  The option key to retrieve.
  * @param mixed  $default      Value to return if the option does not exist.
@@ -109,10 +104,7 @@ function map_api_get_option( $option_name, $default = false )
 }
 
 /**
- * Writes an option value directly to the DB, bypassing WordPress filters.
- * Performs an UPDATE if the option already exists, INSERT otherwise.
- * Clears the in-memory cache after writing.
- * Compatible with multisite via the global $map_options_table.
+ * Writes an option value to the database.
  *
  * @param string $option_name  The option key to write.
  * @param mixed  $new_value    The value to store. Arrays and objects are serialized automatically.
@@ -159,8 +151,7 @@ function map_api_update_option( $option_name, $new_value )
 
 	wp_cache_delete( $option_name, 'map_api_options' );
 
-	// Invalidate the native option cache so later reads are not stale; switch
-	// object-cache context per blog on multisite.
+	// invalidate the native option cache, in the blog context on multisite
 	if( function_exists( 'wp_cache_delete' ) )
 	{
 		$map_api_switched = false;
@@ -192,9 +183,7 @@ function map_api_update_option( $option_name, $new_value )
 	return $result !== false;
 }
 
-// ============================================================
 // SECURITY
-// ============================================================
 
 // Polyfill for hash_equals() - available natively from PHP 5.6.0.
 if( !function_exists( 'hash_equals' ) )
@@ -295,7 +284,7 @@ function map_api_intval( $value )
 }
 
 /**
- * Validates the request token.
+ * Validates the request.
  *
  * @return bool
  */
@@ -348,9 +337,7 @@ function map_api_plugin_is_active( $plugin )
 	return false;
 }
 
-// ============================================================
 // DISPATCHER
-// ============================================================
 
 if( !map_api_plugin_is_active( basename( dirname( dirname( __FILE__ ) ) ) . '/my-agile-privacy.php' ) )
 {
@@ -378,24 +365,20 @@ switch ( $action )
 		map_api_report_gtm_gateway();
 		break;
 
+	case 'map_optout_renew':
+		map_api_optout_renew();
+		break;
+
 	default:
 		if( !headers_sent() ) { http_response_code( 400 ); }
 		echo json_encode( array( 'success' => false, 'message' => 'Unknown action' ) );
 		exit;
 }
 
-// ============================================================
 // ACTIONS
-// ============================================================
 
 /**
  * Unified diagnostic endpoint.
- *
- * Receives all diagnostic data in a single POST request and dispatches
- * each piece of data to the appropriate handler.
- *
- * In debug mode ($map_api_debug = true) returns the received payload as-is
- * without writing anything to the DB.
  */
 function map_diagnostic_data()
 {
@@ -415,14 +398,11 @@ function map_diagnostic_data()
 	$is_consent_valid       = isset( $_POST['is_consent_valid'] )       ? map_api_intval( $_POST['is_consent_valid'] )       : 0;
 	$error_motivation       = ( isset( $_POST['error_motivation'] ) && is_string( $_POST['error_motivation'] ) ) ? sanitize_text_field( $_POST['error_motivation'] ) : '';
 
-	// Free text reaches the license server verbatim; keep it bounded. Counted in
-	// characters: cutting on a byte boundary would split a multibyte sequence
-	// and leave text that no longer encodes.
+	// free text kept bounded, counted in characters
 	$map_api_text_max = defined( 'MAP_PLUGIN_JS_ERROR_TEXT_MAX' ) ? map_api_intval( MAP_PLUGIN_JS_ERROR_TEXT_MAX ) : 255;
 	$error_motivation = mb_substr( $error_motivation, 0, $map_api_text_max );
 
-	// The value is stored and travels on: drop the characters that could turn it
-	// into markup and keep the message otherwise faithful.
+	// markup characters dropped
 	$error_motivation = str_replace( array( '<', '>', '"', "'", '&' ), '', $error_motivation );
 
 	$error_code             = isset( $_POST['error_code'] )             ? map_api_intval( $_POST['error_code'] )             : 0;
@@ -451,7 +431,6 @@ function map_diagnostic_data()
 
 	$the_settings = map_api_get_option( MAP_PLUGIN_SETTINGS_FIELD, array() );
 
-	// Plugin not active, do nothing
 	if( !isset( $the_settings['pa'] ) || $the_settings['pa'] != 1 )
 	{
 		echo json_encode( array( 'success' => false ) );
@@ -460,8 +439,7 @@ function map_diagnostic_data()
 
 	$success = true;
 
-	// Every branch below writes settings, and the reports are only expected while
-	// scanning: outside that state they did not come from our own code.
+	// reports are accepted while scanning only
 	$map_api_scanning = map_api_is_scanning_mode( $the_settings );
 
 	// 1. Detected Keys
@@ -487,8 +465,7 @@ function map_diagnostic_data()
 }
 
 /**
- * Records a Tag Gateway loading-priority detection reported by the frontend.
- * Requests are validated by the shared token.
+ * Records a loading-priority report.
  */
 function map_api_report_gtm_gateway()
 {
@@ -518,7 +495,6 @@ function map_api_report_gtm_gateway()
 		$data = array();
 	}
 
-	// Rate-limit repeated writes.
 	if( isset( $data['last_detected'] ) && ( $now - intval( $data['last_detected'] ) ) < 3600 ) {
 		echo json_encode( array( 'success' => true, 'throttled' => true ) );
 		exit;
@@ -530,8 +506,7 @@ function map_api_report_gtm_gateway()
 
 	map_api_update_option( MAP_PLUGIN_GTM_GATEWAY_DETECTED, $data );
 
-	// Keep the standard WP options cache coherent for the full-WP notice reader
-	// (this lightweight endpoint only clears its own private cache group).
+	// keep the standard WP options cache coherent
 	if( function_exists( 'wp_cache_delete' ) ) {
 		wp_cache_delete( 'alloptions', 'options' );
 		wp_cache_delete( MAP_PLUGIN_GTM_GATEWAY_DETECTED, 'options' );
@@ -541,9 +516,19 @@ function map_api_report_gtm_gateway()
 	exit;
 }
 
-// ============================================================
+/**
+ * Renews the privacy request cookies the browser already holds; nothing is stored.
+ */
+function map_api_optout_renew()
+{
+	$result = map_optout_cookie_handle_renew();
+
+	if( !headers_sent() ) { http_response_code( $result['status'] ); }
+	echo json_encode( $result['body'] );
+	exit;
+}
+
 // LOGIC HELPERS
-// ============================================================
 
 /**
  * Merges detected cookie keys with stored keys, dedups, saves, and auto-publishes matching cookie posts.
@@ -556,18 +541,11 @@ function map_api_report_gtm_gateway()
 /**
  * Whether the site is currently scanning.
  *
- * Mirrors the condition the frontend applies before reporting: the same two
- * sources, combined the same way. Reports that arrive outside this state did
- * not come from our own code.
- *
  * @param array $the_settings
  * @return bool
  */
 function map_api_is_scanning_mode( $the_settings )
 {
-	// Same two sources the frontend reads, and nothing more: the license state
-	// is checked by the callers that depend on it, so adding it here would
-	// reject reports the frontend still considers valid.
 	if( is_array( $the_settings ) &&
 		isset( $the_settings['scan_mode'] ) && $the_settings['scan_mode'] == 'learning_mode' )
 	{
@@ -649,9 +627,8 @@ function map_api_auto_activate_cookie_posts( $keys )
 
 	$placeholders = implode( ',', array_fill( 0, count( $keys ), '%s' ) );
 
-	// Find posts matching the given api keys
-	// Use call_user_func_array for compatibility with PHP 5.6 and WordPress < 4.8.3
-	$sql = "SELECT p.ID, pm.meta_value AS api_key
+	// call_user_func_array for PHP 5.6 and WordPress < 4.8.3
+	$sql = "SELECT p.ID, p.post_status, pm.meta_value AS api_key
 		FROM {$wpdb->posts} p
 		INNER JOIN {$wpdb->postmeta} pm ON pm.post_id = p.ID
 		WHERE p.post_type = %s
@@ -667,10 +644,16 @@ function map_api_auto_activate_cookie_posts( $keys )
 	if( empty( $post_rows ) ) return array();
 
 	$consumed_keys = array();
+	$published_now = false;
 
 	foreach( $post_rows as $row )
 	{
 		$post_id = intval( $row['ID'] );
+
+		if( !isset( $row['post_status'] ) || 'publish' !== $row['post_status'] )
+		{
+			$published_now = true;
+		}
 
 		// Publish the post
 		$wpdb->update(
@@ -712,7 +695,32 @@ function map_api_auto_activate_cookie_posts( $keys )
 	// Clear post transient cache
 	$wpdb->query( $wpdb->prepare( "DELETE FROM {$wpdb->options} WHERE option_name LIKE %s", $wpdb->esc_like( '_transient_posts_' ) . '%' ) );
 
+	if( $published_now )
+	{
+		map_api_touch_policy_revision();
+	}
+
 	return $consumed_keys;
+}
+
+/**
+ * Records now as the last revision of the policy texts (twin of MyAgilePrivacy::touch_policy_revision()).
+ */
+function map_api_touch_policy_revision()
+{
+	$now = time();
+
+	wp_cache_delete( MAP_PLUGIN_POLICY_REVISION, 'map_api_options' );
+
+	$stored = map_api_get_option( MAP_PLUGIN_POLICY_REVISION, null );
+	$stored = ( is_scalar( $stored ) && !is_bool( $stored ) ) ? map_api_intval( $stored ) : 0;
+
+	if( $stored >= $now && $stored <= $now + 600 )
+	{
+		return true;
+	}
+
+	return map_api_update_option( MAP_PLUGIN_POLICY_REVISION, $now );
 }
 
 /**
@@ -768,7 +776,6 @@ function map_api_get_scan_runtime( $the_settings )
 
 /**
  * Updates the cookie shield status in the scan runtime state.
- * Writes to DB only if the current status differs from what is already stored.
  *
  * @param array $the_settings            Current plugin settings.
  * @param int   $cookie_shield_detected  1 if CookieShield is detected and running, 0 if missing.
@@ -806,8 +813,6 @@ function map_api_save_cookie_shield_status( $the_settings, $cookie_shield_detect
 
 /**
  * Updates the Google Consent Mode V2 status in the scan runtime state.
- * Writes to DB only if the status, error code, or error motivation have changed.
- * Tracks the timestamp of the first error detection and resets it when resolved.
  *
  * @param array  $the_settings      Current plugin settings.
  * @param int    $is_consent_valid  1 if Consent Mode is correctly configured, 0 if not.

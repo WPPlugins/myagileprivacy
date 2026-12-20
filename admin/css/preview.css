@@ -625,7 +625,7 @@
 #my_agile_privacy_backend.translationsWrapper .modal {
     z-index: 99999 !important;
 }
-/* Stile per la modale */
+/* Modal style */
 #my_agile_privacy_backend.translationsWrapper .modal-dialog {
     width: 80%;
     max-width: 800px !important;
@@ -674,5 +674,18 @@
     max-height: 307px;
 }
 
+#preview-cookiebanner .branded-logo.map-preview-custom {
+    aspect-ratio: 300 / 141;
+}
 
+#my_agile_privacy_backend #live-preview .browser.mobile-view #preview-cookiebanner.mapSizeWideBranded #preview-content .branded-logo.map-preview-custom {
+    aspect-ratio: 160 / 40;
+}
 
+#preview-cookiebanner .branded-logo.map-preview-custom img {
+    display: block;
+    width: 100%;
+    height: 100%;
+    max-width: none;
+    object-fit: contain;
+}

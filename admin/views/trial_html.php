@@ -12,9 +12,15 @@
 	$map_trial_b_end   = MyAgilePrivacyAdmin::map_trial_b_end();
 	$map_trial_reseller = MyAgilePrivacyAdmin::map_trial_is_reseller();
 	$map_trial_invitable = MyAgilePrivacyAdmin::map_trial_invitable();
-	$map_trial_policy = ( MAP_Helpdesk_Links::get_language_key() === 'it' )
-						? 'https://www.myagileprivacy.com/personal-data-policy/'
-						: 'https://www.myagileprivacy.com/en/personal-data-policy/';
+	$map_trial_policies = array(
+		'it'    => 'https://www.myagileprivacy.com/it/personal-data-policy/',
+		'en'    => 'https://www.myagileprivacy.com/en/personal-data-policy/',
+		'fr'    => 'https://www.myagileprivacy.com/fr/politique-donnees-personnelles/',
+		'de'    => 'https://www.myagileprivacy.com/de/datenschutzerklaerung/',
+		'es'    => 'https://www.myagileprivacy.com/es/politica-de-datos-personales/',
+		'pt-br' => 'https://www.myagileprivacy.com/pt-br/politica-de-dados-pessoais/',
+	);
+	$map_trial_policy = $map_trial_policies[ MAP_Helpdesk_Links::get_site_language_key() ];
 	$map_trial_plans = MyAgilePrivacyAdmin::map_trial_plans_url();
 
 ?>
@@ -80,10 +86,10 @@
 
 					<p><?php echo esc_html__( 'An A/B test still running when the trial ends is closed and cannot be reopened. Its results are kept, but the page that shows them is no longer reachable: read them before the last day.', 'MAP_txt' ); ?></p>
 
-					<p><?php echo esc_html__( 'To keep these three features after the trial, upgrade your plan from your private area.', 'MAP_txt' ); ?></p>
+					<p><?php echo esc_html__( 'To keep these three features after the trial, upgrade your plan from your Customer Area.', 'MAP_txt' ); ?></p>
 
 					<p class="mt-3">
-						<a class="button-agile btn-md" href="<?php echo esc_url( MAP_Helpdesk_Links::get( 'private_area_app' ) ); ?>" target="_blank" rel="noopener"><?php echo esc_html__( 'Go to your private area', 'MAP_txt' ); ?></a>
+						<a class="button-agile btn-md" href="<?php echo esc_url( MAP_Helpdesk_Links::get( 'private_area_app' ) ); ?>" target="_blank" rel="noopener"><?php echo esc_html__( 'Go to your Customer Area', 'MAP_txt' ); ?></a>
 					</p>
 
 <?php elseif( $map_trial_b_state === 'used' ) : ?>
@@ -92,10 +98,10 @@
 
 					<p><?php echo esc_html__( 'The trial of the paid features is one per site, and this site has already had it.', 'MAP_txt' ); ?></p>
 
-					<p><?php echo esc_html__( 'To keep these three features after the trial, upgrade your plan from your private area.', 'MAP_txt' ); ?></p>
+					<p><?php echo esc_html__( 'To keep these three features after the trial, upgrade your plan from your Customer Area.', 'MAP_txt' ); ?></p>
 
 					<p class="mt-3">
-						<a class="button-agile btn-md" href="<?php echo esc_url( MAP_Helpdesk_Links::get( 'private_area_app' ) ); ?>" target="_blank" rel="noopener"><?php echo esc_html__( 'Go to your private area', 'MAP_txt' ); ?></a>
+						<a class="button-agile btn-md" href="<?php echo esc_url( MAP_Helpdesk_Links::get( 'private_area_app' ) ); ?>" target="_blank" rel="noopener"><?php echo esc_html__( 'Go to your Customer Area', 'MAP_txt' ); ?></a>
 					</p>
 
 <?php elseif( $map_trial_b_state === 'available' ) : ?>

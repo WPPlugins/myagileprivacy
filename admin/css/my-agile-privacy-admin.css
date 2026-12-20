@@ -1,6 +1,5 @@
 /*bof design tokens*/
-/* Scoped on the plugin wrappers (never :root: that would leak into all of wp-admin).
-   Inherited by every plugin surface, including CPT metaboxes and intro bubbles. */
+/* Scoped on the plugin wrappers, never on :root. */
 #my_agile_privacy_backend,
 #_my_agile_privacy_backend,
 .my_agile_privacy_backend_inline,
@@ -24,7 +23,7 @@ body {
 	background: #F0F0F1 !important;
 }
 
-/*fix for js composer*/
+/* page builder compatibility */
 .fade {
 	opacity: unset !important;
 }
@@ -64,19 +63,13 @@ body {
 
 
 /*bof boxed folder tabs*/
-/* Folder-style boxed tabs. Markup keeps Bootstrap .nav-pills and
-   data-bs-toggle="pill" untouched (admin JS depends on .nav-pills):
-   the restyle is CSS-only. Horizontal strips = settings page + backup
-   sub-tabs; vertical variant = translations language nav. The CPT
-   metabox .nav-tabs have their own rules further down and are excluded. */
-/* WP-core admin tones on purpose (#c3c4c7 border, #dcdcde idle tab,
-   #50575e idle text): the folder metaphor reads native, not templated. */
+/* Folder-style boxed tabs, CSS only. */
+/* WP-core admin tones. */
 #my_agile_privacy_backend .nav-pills:not(.flex-column) {
 	border-bottom: 1px solid #c3c4c7;
 	gap: 6px;
 }
-/* wp-admin common.css sets "li, dd { margin-bottom: 6px }" on every admin li:
-   that gap would detach the tabs from the panel edge. */
+/* No wp-admin list item margin under the tabs. */
 #my_agile_privacy_backend .nav-pills:not(.flex-column) .nav-item {
 	margin-bottom: 0;
 }
@@ -123,12 +116,7 @@ body {
 /*eof boxed folder tabs*/
 
 /*bof settings single surface*/
-/* Privacy Settings only (.genericOptionsWrapper): the active tab opens into
-   ONE white bordered panel, folder-style. The old white cards inside become
-   flat sections introduced by an icon+title header with a hairline
-   (GitHub-settings pattern): sections stay scannable through the header,
-   the accent icon and asymmetric spacing - no boxes in boxes, no grays.
-   Every other page keeps its cards. */
+/* Privacy Settings only: the active tab opens into one bordered panel with flat sections. */
 #my_agile_privacy_backend.genericOptionsWrapper .nav-pills:not(.flex-column),
 #my_agile_privacy_backend.backupRestoreWrapper .nav-pills:not(.flex-column) {
 	border-bottom: none;
@@ -167,11 +155,7 @@ body {
 /*eof settings single surface*/
 
 /*bof backup & restore step sections*/
-/* The STEP cards inside the Backup & Restore box become flat sections,
-   the same language as the settings surface: header + hairline, no boxes
-   in boxes. Bootstrap .card had no inner padding here (no card-body), so
-   text used to touch the border. Class names stay, .map-step-card is a
-   style hook only. */
+/* Backup & Restore step cards as flat sections. */
 #my_agile_privacy_backend .map-step-card {
 	background: transparent;
 	border: 0;
@@ -196,23 +180,18 @@ body {
 /*eof backup & restore step sections*/
 
 /*bof translations layout*/
-/* Language flags: rule replaces the old per-item inline style. */
+/* Language flags. */
 #my_agile_privacy_backend .map-lang-flag {
 	width: 16px;
 	height: auto;
 	margin-right: 5px;
 	vertical-align: middle;
 }
-/* Vertical folder layout: the language list sits flush against the
-   panel (no Bootstrap gutter between the two columns), the active item
-   melts into it - its right border switched off, like the horizontal
-   tabs do with the panel top border. */
+/* Vertical folder layout: the language list sits flush against the panel. */
 #my_agile_privacy_backend.translationsWrapper .map-translations-layout {
 	--bs-gutter-x: 0;
 }
-/* Language list: sticky in its column, scrolls when taller than the
-   viewport (32px admin bar + breathing room). Tiny padding so the
-   focus ring is not clipped by overflow. */
+/* Language list: sticky in its column, scrolls when taller than the viewport. */
 #my_agile_privacy_backend.translationsWrapper .nav-pills.flex-column {
 	position: sticky;
 	top: 46px;
@@ -221,10 +200,7 @@ body {
 	padding: 0 0 2px 2px;   /* no top padding: first item flush with the panel top edge */
 	gap: 8px;
 }
-/* Same body/border language as the horizontal WP-core tabs: idle items
-   have substance, the active one melts into the panel. Explicit
-   background/color here: this block loses the specificity tie with the
-   generic vertical rules otherwise. */
+/* Same body and border as the horizontal tabs; the active item melts into the panel. */
 #my_agile_privacy_backend.translationsWrapper .nav-pills.flex-column .nav-link {
 	border-radius: var(--map-radius-sm);
 	text-align: left;
@@ -237,9 +213,7 @@ body {
 	background: #d0d1d4;
 	color: var(--map-text);
 }
-/* Continuity trick: the item cannot overflow its own scrolling list
-   (overflow-y would clip it), so the PANEL slides 1px under the list
-   instead and the active item paints over its border. */
+/* The panel slides 1px under the list so the active item covers its border. */
 #my_agile_privacy_backend.translationsWrapper .nav-pills.flex-column .nav-link.active {
 	position: relative;
 	z-index: 1;
@@ -248,8 +222,7 @@ body {
 	border-color: #c3c4c7;
 	border-right-color: var(--map-surface);
 }
-/* Per-language panel = white surface next to the list (banner preview
-   styles live in preview.css and are untouched). */
+/* Per-language panel: white surface next to the list. */
 #my_agile_privacy_backend.translationsWrapper .tab-content {
 	background: var(--map-surface);
 	border: 1px solid #c3c4c7;
@@ -260,12 +233,8 @@ body {
 /*eof translations layout*/
 
 /*bof dashboard accordion alignment*/
-/* Accordion blocks share the section language: soft border, token radius,
-   subtle body surface. Status colors on the headers stay semantic. */
-/* Third-party admin CSS can inject generic ".accordion .accordion-header"
-   rules (e.g. the WPML mini-app inline styles: 40px padding, fixed height,
-   its own arrow as background-image). Reset the hijacked properties so our
-   Bootstrap accordions stay intact whatever else is active. */
+/* Accordion blocks share the section style; status colors stay semantic. */
+/* Reset of generic accordion rules injected by other admin styles. */
 #my_agile_privacy_backend .accordion {
 	border-top: 0;
 }
@@ -292,8 +261,7 @@ body {
 	border: 0;
 	border-radius: var(--map-radius-sm);
 }
-/* Boxes nested in the accordion bodies (license fields, cookie shield)
-   read as light gray sections, same as the settings panel blocks. */
+/* Boxes nested in the accordion bodies read as light gray sections. */
 #my_agile_privacy_backend .accordion-body .consistent-box {
 	background: var(--map-bg-subtle);
 	border: 0;
@@ -305,7 +273,7 @@ body {
 /*eof dashboard accordion alignment*/
 
 /*bof sidebar partner badges*/
-/* Replaces the per-link inline styles on the certification logos. */
+/* Certification logos. */
 #my_agile_privacy_backend .map-partner-badge {
 	margin-left: 15px;
 	margin-right: 15px;
@@ -318,8 +286,7 @@ body {
 /*eof sidebar partner badges*/
 
 /*bof page headings*/
-/* Direct page titles ("My Agile Privacy®: X") share one typographic voice.
-   Child selector on purpose: inner content headings are untouched. */
+/* Direct page titles share one typographic style. */
 #my_agile_privacy_backend > h1,
 #my_agile_privacy_backend > h2 {
 	font-size: 22px;
@@ -341,10 +308,7 @@ body {
 }
 
 /*bof plugin buttons - WordPress-core sizing, plugin palette */
-/* Primary = navy solid, secondary = light navy outline (WP-core style).
-   Sizing mirrors WP-core buttons (like the agile-notice review box).
-   #MAP_editModal is folded into the Bootstrap selectors below because
-   Bootstrap reparents that modal outside the wrapper. */
+/* Primary = navy solid, secondary = light navy outline, WP-core sizing. */
 #my_agile_privacy_backend .button-agile,
 .my_agile_privacy_backend_inline .button-agile {
 	color: #fff;
@@ -425,9 +389,7 @@ body {
 	box-shadow: var(--map-focus-ring);
 }
 
-/* Bootstrap 5.1.3 buttons realigned to the same WP-core sizing and palette.
-   #MAP_editModal folded in (reparented outside the wrapper). No --bs-btn-* in
-   5.1.3, states set directly. Class names untouched (JS toggles .active). */
+/* Bootstrap buttons realigned to the same WP-core sizing and palette. */
 #my_agile_privacy_backend .btn,
 #MAP_editModal .btn {
 	font-size: var(--map-btn-font);
@@ -509,9 +471,7 @@ body {
 }
 /*eof plugin buttons*/
 /*bof pill buttons*/
-/* Primary and secondary share one shape: pill, gradient, and a lift on hover
-   that turns the fill to the brand orange. The padding carries !important only
-   to beat .btn-lg, which declares its own with !important a few rules above. */
+/* Primary and secondary share one shape: pill, gradient, and a lift on hover. */
 #my_agile_privacy_backend .button-agile,
 .my_agile_privacy_backend_inline .button-agile,
 #MAP_editModal .button-agile {
@@ -663,13 +623,8 @@ body {
 }
 
 /*bof help fox (experimental alternative help link)*/
-/* Small fox on the bottom-right corner of a box, slightly overflowing it.
-   Hover (or keyboard focus) opens a speech bubble linking to the guide.
-   First viewport entry (.is-seen via IntersectionObserver): starts small
-   and grayscale, pops bigger and colored, settles mid-size. */
-/* Inside gated boxes (forbiddenArea*) the fox is inert like the rest of the
-   content: it inherits pointer-events: none (no hover, no click) and its
-   viewport-entry animation is suppressed. */
+/* Small fox on the bottom-right corner of a box, opening a speech bubble with the guide link. */
+/* Inert help icon in disabled boxes. */
 #my_agile_privacy_backend .forbiddenArea .map-help-fox.is-seen .map-help-fox-img,
 #my_agile_privacy_backend .forbiddenAreaIAB .map-help-fox.is-seen .map-help-fox-img {
 	animation: none;
@@ -689,8 +644,7 @@ body {
 #my_agile_privacy_backend .map-help-fox:hover {
 	transform: scale(1.08);
 }
-/* Pointer interaction leaves no ring: the core admin box-shadow on a:focus
-   would frame the silhouette. Keyboard focus keeps the standard ring. */
+/* No ring on pointer focus; keyboard focus keeps the standard ring. */
 #my_agile_privacy_backend .map-help-fox:focus {
 	outline: none;
 	box-shadow: none;
@@ -700,8 +654,7 @@ body {
 	box-shadow: var(--map-focus-ring);
 	border-radius: var(--map-radius-sm);
 }
-/* Resting state: small, grayscale, soft drop-shadow (follows the PNG
-   silhouette, not the box). Color comes back on hover only. */
+/* Resting state: small, grayscale, soft drop-shadow; color on hover only. */
 #my_agile_privacy_backend .map-help-fox-img {
 	display: block;
 	width: 100%;
@@ -711,9 +664,7 @@ body {
 	transform-origin: bottom right;
 	transition: filter .35s cubic-bezier(.22, 1, .36, 1);
 }
-/* First viewport entry: pops bigger and colored, settles mid-size, then
-   fades back to grayscale. No fill-mode: the element lands on the rule
-   state below (scale 1, grayscale), so the hover filter keeps working. */
+/* First viewport entry: pops bigger and colored, then settles back to grayscale. */
 #my_agile_privacy_backend .map-help-fox.is-seen .map-help-fox-img {
 	transform: scale(1);
 	animation: map-fox-pop 1.4s cubic-bezier(.22, 1, .36, 1);
@@ -1044,10 +995,7 @@ body {
 
 
 /*bof save toast*/
-/* Appended to <body>, outside the plugin wrapper: it cannot inherit the --map-*
-   tokens, so the palette is spelled out here from the softened alert colors.
-   Transitions, never keyframes: toasts can be added in quick succession and a
-   keyframe would restart from zero instead of retargeting. */
+/* Appended to <body>, outside the plugin wrapper: the palette is spelled out here. */
 .map-toaster{
 	position: fixed;
 	top: 46px;                    /* below the admin bar */
@@ -1078,8 +1026,7 @@ body {
 	box-shadow: 0 8px 28px rgba( 13, 34, 46, .18 );
 	cursor: pointer;
 	max-height: 240px;
-	/* Enter: from the same side it will leave towards, so dismissing feels like
-	   pushing it back out the way it came in. */
+	/* Enter from the side it leaves towards. */
 	opacity: 0;
 	transform: translateX( calc( 100% + 24px ) );
 	transition:
@@ -1094,8 +1041,7 @@ body {
 /* Press feedback: the whole toast is a dismiss target. */
 .map_notify_popup.is-visible:active{ transform: scale( .98 ); transition-duration: 120ms; }
 
-/* Exit is quicker than entry - the system responding, not the user deciding -
-   and collapses its own box so the toasts below slide up instead of jumping. */
+/* Exit is quicker than entry and collapses its own box. */
 .map_notify_popup.is-leaving{
 	opacity: 0;
 	transform: translateX( calc( 100% + 24px ) );
@@ -1129,8 +1075,7 @@ body {
 .map_notify_popup.is-warning{ border-left-color: #b8860b; }
 .map_notify_popup.is-warning .map-toast-ico{ background: #b8860b; }
 
-/* Reduced motion means gentler, not none: the fade stays because it is what
-   tells you something happened; only the travel goes. */
+/* Reduced motion: the fade stays, the travel goes. */
 @media ( prefers-reduced-motion: reduce ){
 	.map_notify_popup{ transform: none; transition: opacity 160ms linear, max-height 160ms linear, margin-bottom 160ms linear; }
 	.map_notify_popup.is-visible{ transform: none; }
@@ -1140,9 +1085,7 @@ body {
 /*eof save toast*/
 
 
-/* fix wordpress select css
-   Right padding keeps WP-core's 24px: that is where the arrow is drawn, and
-   a narrower one lets it sit on top of the last character. */
+/* Select padding aligned with WordPress core. */
 .wp-core-ui #my_agile_privacy_backend select {
 	max-width: 100%;
 	padding: 0.375rem 1.5rem 0.375rem 0.75rem;
@@ -1236,7 +1179,7 @@ body {
 	color: var(--map-accent) !important;
 }
 
-/* legacy class name, renders as secondary outline (navy) */
+/* Secondary outline button. */
 #my_agile_privacy_backend.helpdeskWrapper .btn-outline-orange {
 	border-color: var(--map-navy);
 	color: var(--map-navy);
@@ -1406,9 +1349,7 @@ body {
 
 
 /* REDEFINE BOOTSTRAP COLORS */
-/* Scoped to the plugin wrappers (plus the reparented edit modal) so the
-   softened palette never bleeds into other plugins' admin UI rendered on
-   the same screens. The pre-existing !important flags are kept as-is. */
+/* Scoped to the plugin wrappers and the edit modal. */
 #my_agile_privacy_backend,
 #_my_agile_privacy_backend,
 .my_agile_privacy_backend_inline,
@@ -1479,11 +1420,11 @@ body {
 }
 
 
-/*bof fix columns inline margin */
+/*bof columns inline margin */
 #my_agile_privacy_backend .row [class^=col] {
 	margin-inline: 0 !important;
 }
-/*eof fix columns inline margin */
+/*eof columns inline margin */
 
 /* bof site and policy settings wizard */
 
@@ -1697,6 +1638,61 @@ body {
 	box-shadow: var(--map-focus-ring);
 }
 
+#my_agile_privacy_backend.siteAndPoliciesSettingsWrapper .policy-card .map-regulation-link {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	min-height: 24px;
+	margin: 8px 0 4px;
+	color: #2271b1;
+	font-size: 13px;
+	line-height: 1.5;
+	text-decoration: underline;
+	cursor: pointer;
+}
+
+#my_agile_privacy_backend.siteAndPoliciesSettingsWrapper .policy-card .map-regulation-link:hover {
+	color: #135e96;
+}
+
+#my_agile_privacy_backend.siteAndPoliciesSettingsWrapper .policy-card .map-regulation-link:focus-visible {
+	outline: 2px solid transparent;
+	outline-offset: 2px;
+	box-shadow: var(--map-focus-ring);
+}
+
+#my_agile_privacy_backend.siteAndPoliciesSettingsWrapper .policy-card .map-regulation-link i {
+	font-size: 11px;
+}
+
+/* Policy Assistant: guide link under the United States label */
+#my_agile_privacy_backend.siteAndPoliciesSettingsWrapper .map-guide-link {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	width: fit-content;
+	min-height: 24px;
+	margin: 4px 0 0;
+	color: #2271b1;
+	font-size: inherit;
+	line-height: 1.5;
+	text-decoration: underline;
+}
+
+#my_agile_privacy_backend.siteAndPoliciesSettingsWrapper .map-guide-link:hover {
+	color: #135e96;
+}
+
+#my_agile_privacy_backend.siteAndPoliciesSettingsWrapper .map-guide-link:focus-visible {
+	outline: 2px solid transparent;
+	outline-offset: 2px;
+	box-shadow: var(--map-focus-ring);
+}
+
+#my_agile_privacy_backend.siteAndPoliciesSettingsWrapper .map-guide-link i {
+	font-size: 11px;
+}
+
 @media (forced-colors: active) {
 	#my_agile_privacy_backend.siteAndPoliciesSettingsWrapper .policy-card.is-clamped:not(.is-expanded) .map-card-text {
 		-webkit-mask-image: none;
@@ -1713,7 +1709,7 @@ body {
 	#my_agile_privacy_backend.siteAndPoliciesSettingsWrapper .policy-card { transition: none; }
 }
 
-/* geolocalization behavior section - ported from prototipo-localizzazione.html, namespaced */
+/* geolocalization behavior section */
 #my_agile_privacy_backend .mapgeo-section { margin: 20px 0 8px; }
 #my_agile_privacy_backend .mapgeo-notice { border-radius:8px; padding:12px 14px; font-size:13px; line-height:1.5; margin:18px 0; }
 #my_agile_privacy_backend .mapgeo-notice-info { background:#dbeafe; color:#1e40af; }
@@ -1736,6 +1732,8 @@ body {
 #my_agile_privacy_backend .mapgeo-sw .mapgeo-kn:before { content:''; position:absolute; top:2px; left:2px; width:14px; height:14px; background:#fff; border-radius:50%; transition:transform .15s; }
 #my_agile_privacy_backend .mapgeo-sw input:checked + .mapgeo-kn { background:#d97706; }
 #my_agile_privacy_backend .mapgeo-sw input:checked + .mapgeo-kn:before { transform: translateX(14px); }
+#my_agile_privacy_backend .mapgeo-sw input.mapgeo-keep-toggle:checked + .mapgeo-kn { background:#0F6E56; }
+#my_agile_privacy_backend .mapgeo-sw input:focus-visible + .mapgeo-kn { outline:2px solid #2271b1; outline-offset:2px; }
 
 /* eof site and policy settings wizard */
 
@@ -1864,15 +1862,10 @@ body {
 	list-style: disc;
 }
 
-/* Backup & Restore sub-tabs: covered by the boxed folder tabs block near
-   the top of this file (legacy pill rules). */
+/* Backup & Restore sub-tabs: see the folder tabs block. */
 
 /*eof policy backend style*/
-/* --- helpdesk ghost help links (map-help-link) ---
-   Book icon = online guide (info-circle stays reserved for inline tooltips).
-   Icon + always-visible label; section-level links sit right outside their box.
-   Double scope: the intro speech bubbles on the CPT list/edit screens live
-   under #_my_agile_privacy_backend (leading underscore), not the usual id. */
+/* --- helpdesk ghost help links (map-help-link) --- */
 #my_agile_privacy_backend .map-help-link,
 #_my_agile_privacy_backend .map-help-link {
 	font-size: 12px;
@@ -1952,21 +1945,18 @@ body {
 #my_agile_privacy_backend #map-stats-save { margin-top:8px; }
 @media (max-width:600px) { #my_agile_privacy_backend .map-stats-kpis { grid-template-columns:1fr 1fr; } }
 
-/* Hero rate: the opt-in is the headline of the page, the volume is context.
-   Sober on purpose - this admin has no display font and no comic layer. */
+/* Hero rate: the opt-in is the headline of the page, the volume is context. */
 #my_agile_privacy_backend .map-stats-hero { background:var(--map-bg-subtle); border:1px solid #e6e6ec; border-radius:var(--map-radius-lg); padding:18px 20px; display:flex; flex-direction:column; gap:14px; margin:0 0 18px; }
 #my_agile_privacy_backend .map-stats-hero-top { display:flex; align-items:baseline; gap:12px; flex-wrap:wrap; }
 #my_agile_privacy_backend .map-stats-hero-top .map-pill { max-width:none; overflow:visible; text-overflow:clip; }
 
-/* A change has a direction: the pill says it with color, not just an arrow.
-   Same softened palette as the plugin alerts. */
+/* A change has a direction: the pill says it with color, not just an arrow. */
 #my_agile_privacy_backend .map-delta { border-radius:20px; padding:.35rem .6rem; font-size:12px; font-weight:600; line-height:1; border:1px solid; white-space:nowrap; }
 #my_agile_privacy_backend .map-delta.up   { background:#f2ffea; color:#0f5132; border-color:#badbcc; }
 #my_agile_privacy_backend .map-delta.down { background:#ffeaea; color:#842029; border-color:#f5c2c7; }
 #my_agile_privacy_backend .map-delta.flat { background:#f1f3f5; color:#495057; border-color:#dee2e6; }
 
-/* The rate is a share of something: the bar says of what. Rounded ends, and a
-   track behind so the three segments read as parts of one whole. */
+/* Rate bar: rounded ends and a track behind the three segments. */
 #my_agile_privacy_backend .map-stats-hero-bar { display:flex; height:16px; border-radius:999px; overflow:hidden; background:#e9e9ee; }
 #my_agile_privacy_backend .map-stats-hero-bar i { display:block; height:100%; }
 #my_agile_privacy_backend .map-stats-hero-leg { display:flex; flex-wrap:wrap; gap:16px; font-size:12.5px; color:#50575e; }
@@ -1979,7 +1969,7 @@ body {
 #my_agile_privacy_backend .map-stats-hero-of b { color:var(--map-text); font-variant-numeric:tabular-nums; }
 #my_agile_privacy_backend .map-stats-hero-note { font-size:12.5px; color:var(--map-text-muted); margin:10px 0 0; }
 
-/* KPI tiles become the chart selector, as on the Pixel twin */
+/* KPI tiles become the chart selector */
 #my_agile_privacy_backend .map-kpi { cursor:pointer; font:inherit; text-align:left; width:100%; transition:border-color var(--map-transition); }
 #my_agile_privacy_backend .map-kpi.active { border-color:var(--map-accent); }
 #my_agile_privacy_backend .map-kpi:focus-visible { box-shadow:var(--map-focus-ring); outline:none; }
@@ -1992,11 +1982,7 @@ body {
 #my_agile_privacy_backend .map-stats-estate a { font-size:13px; font-weight:600; color:var(--map-navy); text-decoration:none; border-bottom:1px solid currentColor; }
 
 
-/* Statistics: the two pills close onto the card below them, the way the settings
-   tabs close onto their panel. The shared folder styling draws a rule under the
-   strip and gives the active tab a white bottom edge to sit over it, which needs
-   something flush underneath: the settings page supplies a panel, here the first
-   card is that surface, so it gives up its top corners and the rule goes. */
+/* Statistics: the two pills close onto the first card below them. */
 #my_agile_privacy_backend.statsWrapper .nav-pills:not(.flex-column) {
 	border-bottom: none;
 }
@@ -2016,11 +2002,9 @@ body {
 #my_agile_privacy_backend .map-widget-code code { white-space:pre-wrap; word-break:break-word; font-size:14px; line-height:1.6; }
 #my_agile_privacy_backend .map-widget-copy-btn { margin-top:10px; }
 
-/*bof contrasto AA*/
+/*bof contrast AA*/
 
-/* Restores the WordPress admin link color that Bootstrap repaints.
-   body a is (0,0,2): it outranks Bootstrap's bare a from any position in the
-   cascade, and still loses to a:hover and to every component rule. */
+/* Restores the WordPress admin link color that Bootstrap repaints. */
 body a {
 	color: #2271b1;
 }
@@ -2083,10 +2067,7 @@ body a {
 }
 /*eof decorated control */
 
-/*bof styles moved out of the page
-
-  This sheet is enqueued BEFORE bootstrap.min.css: single-class rules lose ties,
-  hence the tag and second-class qualifiers below. */
+/*bof styles moved out of the page*/
 
 .fa-circle-notch.fa-spin { --fa-animation-duration: 1s; }
 
@@ -2117,14 +2098,12 @@ img.map-w-100 { width: 100%; }
 
 #my_agile_privacy_backend .map-pt-20 { padding-top: 20px; }
 
-/* Unscoped on purpose: .displayNone is scoped and misses the premium pages. */
+/* Hidden element, on every plugin screen. */
 .map-hidden { display: none; }
 
 /*eof styles moved out of the page*/
 
-/* Free trial and premium pages: same box and type scale as the Dashboard, measured there.
-   .consistent-box is only styled inside .genericOptionsWrapper .tab-content, so these screens
-   need their own rules or they fall back to the 13px admin default. */
+/* Box and type scale of the feature pages. */
 #my_agile_privacy_backend.dashboardOptionsWrapper .consistent-box {
 	background: #fff;
 	border: 1px solid #dee2e6;
@@ -2188,3 +2167,83 @@ body .modal-backdrop.fade:not(.show) { opacity: 0 !important; }
 #my_agile_privacy_backend p.map-pe-copy-status:not(:empty) { margin-top: 10px; padding: 8px 12px; color: #1d2327; background: #edfaef; border: 1px solid #00a32a; border-radius: 4px; }
 #my_agile_privacy_backend p.map-pe-copy-status.map-pe-copy-ko:not(:empty) { color: #8a2424; background: #fcf0f1; border-color: #d63638; }
 /*eof email pixels */
+
+/*bof US state questions (policy assistant, step 5) */
+#my_agile_privacy_backend .map-usq-section { margin: 24px 0 8px; padding: 16px 18px; border: 1px solid #c3c4c7; border-radius: 4px; }
+#my_agile_privacy_backend .map-usq-title { margin: 0 0 6px; font-size: 16px; font-weight: 600; }
+#my_agile_privacy_backend .map-usq-sub { margin: 12px 0 0; }
+#my_agile_privacy_backend .map-usq-subtitle { margin: 0 0 6px; font-size: 14px; font-weight: 600; }
+#my_agile_privacy_backend .map-usq-optout-list { margin: 2px 0 0 40px; list-style: disc; font-size: 13px; color: #3c434a; }
+#my_agile_privacy_backend .map-usq-optout-list li { margin: 0 0 2px; }
+#my_agile_privacy_backend .map-usq-howto { margin: 4px 0 12px; font-size: 13px; }
+#my_agile_privacy_backend .map-usq-howto summary { cursor: pointer; color: #2271b1; }
+#my_agile_privacy_backend .map-usq-howto p { margin: 6px 0 0; }
+#my_agile_privacy_backend .map-pe-confirmed-on { margin: 4px 0 8px 30px; font-size: 13px; color: #50575e; }
+#my_agile_privacy_backend .map-usq-intro { margin: 0 0 14px; font-size: 13px; color: #50575e; }
+#my_agile_privacy_backend .map-usq-q,
+#my_agile_privacy_backend .map-usq-qc,
+#my_agile_privacy_backend .map-usq-qo { margin: 0 0 14px; padding: 8px 10px; border: 1px solid transparent; border-radius: 4px; }
+#my_agile_privacy_backend .map-usq-q.map-usq-invalid,
+#my_agile_privacy_backend .map-usq-qc.map-usq-invalid { border-color: #d63638; background: #fcf0f1; }
+#my_agile_privacy_backend .map-usq-error { margin: 0 0 6px; font-size: 13px; font-weight: 600; color: #8a2424; }
+#my_agile_privacy_backend .map-usq-q legend.map-usq-legend,
+#my_agile_privacy_backend .map-usq-qc legend.map-usq-legend,
+#my_agile_privacy_backend .map-usq-qo legend.map-usq-legend { float: none; width: auto; margin: 0 0 6px; padding: 0; font-size: 14px; font-weight: 600; line-height: 1.5; }
+#my_agile_privacy_backend .map-usq-opt { margin: 0 0 6px; }
+#my_agile_privacy_backend .map-usq-opt-help { margin: 2px 0 4px 30px; }
+#my_agile_privacy_backend .map-usq-field { margin: 0 0 14px; padding: 0 10px; }
+#my_agile_privacy_backend .map-usq-field .map-usq-label { display: block; margin: 0 0 6px; font-size: 14px; font-weight: 600; line-height: 1.5; }
+#my_agile_privacy_backend .map-usq-field .form-control { max-width: 32rem; margin: 0 0 6px; }
+#my_agile_privacy_backend .map-usq-help { margin: 0 0 8px; font-size: 13px; color: #50575e; }
+#my_agile_privacy_backend .map-usq-confirm { margin: 0 0 12px 10px; }
+#my_agile_privacy_backend .map-usq-note,
+#my_agile_privacy_backend .map-usq-warn { margin: 4px 0 12px; padding: 10px 12px; font-size: 13px; color: #3c434a; border-radius: 3px; }
+#my_agile_privacy_backend .map-usq-note { background: #f0f6fc; }
+#my_agile_privacy_backend .map-usq-note .btn-outline-secondary { color: #50575e; border-color: #50575e; }
+#my_agile_privacy_backend .map-usq-note .btn-outline-secondary:hover,
+#my_agile_privacy_backend .map-usq-note .btn-outline-secondary:focus,
+#my_agile_privacy_backend .map-usq-note .btn-outline-secondary:active { color: #fff; background-color: #50575e; border-color: #50575e; }
+#my_agile_privacy_backend .map-usq-note p { margin: 0 0 6px; font-size: 13px; }
+#my_agile_privacy_backend .map-usq-note ul { margin: 0 0 0 18px; list-style: disc; }
+#my_agile_privacy_backend .map-usq-note code { overflow-wrap: anywhere; }
+#my_agile_privacy_backend .map-usq-warn { background: #fcf9e8; border-left: 4px solid #dba617; }
+/*eof US state questions */
+
+/* Policy Assistant, step 2 */
+#my_agile_privacy_backend .map-step2-box-inner { margin: 8px 0 4px; padding: 14px 16px; border: 1px solid #c3c4c7; border-radius: 4px; background: #fff; }
+#my_agile_privacy_backend .map-step2-box-inner .styled_radio { margin-bottom: 6px; }
+#my_agile_privacy_backend .map-step2-box-inner p { font-size: 13px; }
+#my_agile_privacy_backend .map-step2-none { margin: 8px 0 0; font-size: 13px; color: #3c434a; }
+#my_agile_privacy_backend .mapgeo-summary { margin: 0 0 8px; font-size: 13px; line-height: 1.5; color: #3c434a; }
+/*eof step 2 */
+
+/* Policy Assistant, menu of the steps and site type */
+#my_agile_privacy_backend .map-wizard-steps { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 8px; margin: 0; padding: 0; list-style: none; }
+#my_agile_privacy_backend .map-wizard-steps li { margin: 0; }
+#my_agile_privacy_backend.siteAndPoliciesSettingsWrapper .map-wizard-step { min-height: 24px; padding: 2px 6px; border: 1px solid transparent; border-radius: 4px; background: transparent; color: #50575e; font-size: 14px; line-height: 1.4; cursor: pointer; }
+#my_agile_privacy_backend.siteAndPoliciesSettingsWrapper .map-wizard-step[aria-current="step"] { text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 4px; }
+#my_agile_privacy_backend.siteAndPoliciesSettingsWrapper .map-wizard-step.map-wizard-far { border-style: dashed; border-color: #50575e; }
+#my_agile_privacy_backend.siteAndPoliciesSettingsWrapper .map-wizard-step:focus-visible { outline: 2px solid #2271b1; outline-offset: 1px; }
+#my_agile_privacy_backend .map-wizard-done { margin-left: 4px; }
+#my_agile_privacy_backend .map-wizard-step .screen-reader-text { color: #1d2327; }
+#my_agile_privacy_backend.siteAndPoliciesSettingsWrapper .map-wizard-step.step-indicator.active { color: #c52e07 !important; }
+#my_agile_privacy_backend .map-wizard-live { min-height: 20px; margin: 6px 0 0; font-size: 13px; font-weight: 600; line-height: 20px; color: #1d2327; }
+#my_agile_privacy_backend .map-st-label-out { margin-left: 32px; }
+#my_agile_privacy_backend .map-site-type-select { max-width: 360px; }
+#my_agile_privacy_backend .map-site-type-help { margin: 4px 0 0; font-size: 13px; color: #50575e; }
+#my_agile_privacy_backend .styled_radio[data-map-st] .round { flex-wrap: wrap; }
+#my_agile_privacy_backend .map-st-label { margin: 0 0 0 8px; padding: 0 6px; border: 1px solid #50575e; border-radius: 10px; font-size: 12px; font-weight: 400; line-height: 1.6; color: #1d2327; background: #fff; }
+/*eof menu of the steps */
+
+/* suspended regulation: the label and its information button stay on one line */
+.map-reg-suspended { display: inline-flex; flex-wrap: wrap; align-items: center; row-gap: 4px; }
+.map-reg-suspended-mark { display: inline-flex; flex-wrap: nowrap; align-items: center; white-space: nowrap; }
+.badge.map-badge-suspended { color: #664d03; background-color: #fff3cd; box-shadow: inset 0 0 0 1px #997404; }
+.map-reg-suspended .btn,
+#my_agile_privacy_backend .map-reg-suspended .btn { min-width: 24px; min-height: 24px; padding: 0 4px; line-height: 1; }
+
+#my_agile_privacy_backend .map-banner-image-thumb:not(:empty) { display: block; max-width: 150px; margin-bottom: 8px; }
+#my_agile_privacy_backend .map-banner-image-thumb img { display: block; max-width: 100%; height: auto; border: 1px solid #c3c4c7; }
+#my_agile_privacy_backend .map-banner-image-remove { margin-left: 6px; }
+#my_agile_privacy_backend .map-banner-image-alert:not(:empty) { margin-top: 6px; color: #b32d2e; }
+#my_agile_privacy_backend .map-banner-image-state { color: #996800; }

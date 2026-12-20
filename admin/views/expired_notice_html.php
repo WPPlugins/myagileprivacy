@@ -10,7 +10,7 @@
 
 	if( defined( 'MAP_EXPIRED_CALLBACK_URL_DEFAULT' ) )
 	{
-		$the_url = ( $locale === 'it_IT' ) ? MAP_EXPIRED_CALLBACK_URL_IT : MAP_EXPIRED_CALLBACK_URL_DEFAULT;
+		$the_url = MyAgilePrivacy::get_expired_callback_url( $locale );
 	}
 ?>
 <div class="agile-notice" id="map_expired_banner">

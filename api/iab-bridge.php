@@ -1,8 +1,5 @@
 <?php
-// IAB TCF localStorage bridge - no WP bootstrap.
-// Served inside a hidden iframe on the root cookie domain.
-// Accepts postMessage read/write/remove commands from any subdomain;
-// replies so the parent frame can share consent data across subdomains.
+// IAB TCF storage bridge, served inside a hidden iframe.
 if( !headers_sent() )
 {
 	header( 'Content-Type: text/html; charset=utf-8' );
@@ -14,15 +11,14 @@ if( !headers_sent() )
 <html><head><meta charset="utf-8"></head><body>
 <script>
 (function() {
-    var KEY_PREFIX = 'MAP_';                       // only this plugin's keys are exposed
+    var KEY_PREFIX = 'MAP_';
     var BASE_HOST  = ( location.hostname || '' ).toLowerCase().replace( /^\.+/, '' );
 
-    // Allow only the bridge host or its subdomains; reject third-party origins.
     function originAllowed( origin ) {
         if( !origin || origin === 'null' ) { return false; }
         var m = /^([a-z][a-z0-9+.\-]*):\/\/([^\/:?#]+)(?::\d+)?$/i.exec( origin );
         if( !m ) { return false; }
-        if( m[1].toLowerCase() + ':' !== location.protocol.toLowerCase() ) { return false; } // block http-downgrade framing
+        if( m[1].toLowerCase() + ':' !== location.protocol.toLowerCase() ) { return false; }
         var host = m[2].toLowerCase();
         if( !BASE_HOST ) { return false; }
         return host === BASE_HOST ||
@@ -35,11 +31,11 @@ if( !headers_sent() )
     }
 
     window.addEventListener( 'message', function( e ) {
-        if( !originAllowed( e.origin ) ) { return; }   // origin gate: reject third parties
+        if( !originAllowed( e.origin ) ) { return; }
         var d = e.data;
         if( !d ) return;
 
-        // respond to ping from parent (handshake recovery)
+        // reply to a ping from the parent frame
         if( d.type === 'MAP_IAB_BRIDGE_PING' ) {
             e.source.postMessage( { type: 'MAP_IAB_BRIDGE_READY' }, e.origin );
             return;
@@ -47,7 +43,7 @@ if( !headers_sent() )
 
         if( d.type !== 'MAP_IAB_BRIDGE' ) return;
         var reply = { type: 'MAP_IAB_BRIDGE_REPLY', id: d.id };
-        if( !keyAllowed( d.key ) ) {                   // key gate: only MAP_ keys
+        if( !keyAllowed( d.key ) ) {
             reply.error = 'forbidden_key';
             e.source.postMessage( reply, e.origin );
             return;
@@ -67,8 +63,7 @@ if( !headers_sent() )
         }
         e.source.postMessage( reply, e.origin );
     } );
-    // signal the parent frame that the bridge is ready (spontaneous on load);
-    // carries no data, the actual exchange stays gated by originAllowed()
+    // ready signal
     if( window.parent !== window ) {
         window.parent.postMessage( { type: 'MAP_IAB_BRIDGE_READY' }, '*' );
     }

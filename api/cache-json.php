@@ -1,7 +1,6 @@
 <?php
 
-// Standalone CORS shim - no WP bootstrap.
-// Serves JSON and IAB files from local-cache/my-agile-privacy/ with CORS headers.
+// Serves the JSON files of local-cache/my-agile-privacy/ with CORS headers.
 
 if( function_exists( 'ini_set' ) )
 {
@@ -50,7 +49,7 @@ if( $base_dir === false )
 
 $target = realpath( $base_dir . DIRECTORY_SEPARATOR . $f );
 
-// realpath defense: target must stay inside base_dir
+// target inside base_dir
 if( $target === false || strncmp( $target, $base_dir . DIRECTORY_SEPARATOR, strlen( $base_dir ) + 1 ) !== 0 )
 {
 	if( !headers_sent() ) { http_response_code( 404 ); }

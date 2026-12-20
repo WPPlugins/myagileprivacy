@@ -17,14 +17,15 @@ if( !defined( 'MAP_PLUGIN_NAME' ) )
 /**
  * The admin-specific functionalities
  *
- * Defines the plugin name, version, and hooks
- *
  * @package    MyAgilePrivacy
  * @subpackage MyAgilePrivacy/admin
  * @author     https://www.myagileprivacy.com/
  */
 
 final class MyAgilePrivacyAdmin {
+
+	// fingerprint of the English texts of the newsletter requirements in step 4
+	const MAP_PE_REQUIREMENTS_HASH = '4b210a25';
 
 	/**
 	 * Plugin Name
@@ -46,6 +47,9 @@ final class MyAgilePrivacyAdmin {
 
 	private $sync_lock_value = null;
 
+	// locale of the last textdomain load attempt, shared by every instance
+	private static $textdomain_locale = null;
+
 	/**
 	 * Constructor
 	 *
@@ -61,36 +65,16 @@ final class MyAgilePrivacyAdmin {
 
 
 	/**
-	 * Define the locale for this plugin for internationalization.
 	 * Custom text-domain loader.
 	 * @access   private
 	 */
 	private function my_load_plugin_textdomain( $domain, $deprecated = false, $plugin_rel_path = false ) {
 
-		if( isset( $GLOBALS['wp_version'] ) && version_compare( $GLOBALS['wp_version'], '5.0', '<' ) )
-		{
-			if( version_compare( $GLOBALS['wp_version'], '4.7', '<' ) )
-			{
-				$locale = apply_filters( 'plugin_locale', get_locale(), $domain );
-			}
-			else
-			{
-				$locale = apply_filters( 'plugin_locale', is_admin() ? get_user_locale() : get_locale(), $domain );
-			}
-		}
-		else
-		{
-			$locale = apply_filters( 'plugin_locale', determine_locale(), $domain );
-		}
+		$locale = self::plugin_textdomain_locale( $domain );
+
+		self::$textdomain_locale = $locale;
 
 		$mofile = $domain . '-' . $locale . '.mo';
-
-		/*
-		// Try to load from the languages directory first.
-		if( load_textdomain( $domain, WP_LANG_DIR . '/plugins/' . $mofile ) ) {
-			return true;
-		}
-		*/
 
 		if( false !== $plugin_rel_path ) {
 			$path = WP_PLUGIN_DIR . '/' . trim( $plugin_rel_path, '/' );
@@ -119,13 +103,69 @@ final class MyAgilePrivacyAdmin {
 	 */
 	private function set_locale()
 	{
-		global $locale;
+		if( self::$textdomain_locale !== null &&
+			self::$textdomain_locale === self::plugin_textdomain_locale( MAP_PLUGIN_TEXTDOMAIN ) &&
+			is_textdomain_loaded( MAP_PLUGIN_TEXTDOMAIN ) )
+		{
+			return;
+		}
 
 		$loaded = $this->my_load_plugin_textdomain(
 			MAP_PLUGIN_TEXTDOMAIN,
 			false,
 			dirname( dirname( plugin_basename( __FILE__ ) ) ) . '/lang/'
 		);
+	}
+
+	/**
+	 * First loaded before the current user is known (site language): loaded again on init when the user's language differs.
+	 * @access   public
+	 */
+	public function reload_textdomain_for_user()
+	{
+		$doing_ajax = function_exists( 'wp_doing_ajax' ) ? wp_doing_ajax() : ( defined( 'DOING_AJAX' ) && DOING_AJAX );
+
+		if( ( $doing_ajax && !is_user_logged_in() ) ||
+			self::$textdomain_locale === self::plugin_textdomain_locale( MAP_PLUGIN_TEXTDOMAIN ) )
+		{
+			return;
+		}
+
+		// reloadable (WP 6.1+): a plain unload would block the just-in-time loader for the rest of the request
+		if( is_textdomain_loaded( MAP_PLUGIN_TEXTDOMAIN ) )
+		{
+			unload_textdomain( MAP_PLUGIN_TEXTDOMAIN, true );
+		}
+
+		$this->set_locale();
+	}
+
+	/**
+	 * The locale of the last textdomain load attempt, null before the first one.
+	 * @access   public
+	 */
+	public static function loaded_textdomain_locale()
+	{
+		return self::$textdomain_locale;
+	}
+
+	/**
+	 * The locale the textdomain is loaded with.
+	 * @access   private
+	 */
+	private static function plugin_textdomain_locale( $domain )
+	{
+		if( isset( $GLOBALS['wp_version'] ) && version_compare( $GLOBALS['wp_version'], '5.0', '<' ) )
+		{
+			if( version_compare( $GLOBALS['wp_version'], '4.7', '<' ) )
+			{
+				return apply_filters( 'plugin_locale', get_locale(), $domain );
+			}
+
+			return apply_filters( 'plugin_locale', is_admin() ? get_user_locale() : get_locale(), $domain );
+		}
+
+		return apply_filters( 'plugin_locale', determine_locale(), $domain );
 	}
 
 	/**
@@ -471,6 +511,14 @@ final class MyAgilePrivacyAdmin {
 		return $post_types;
 	}
 
+	/**
+	 * Keeps the consent key of an entry out of the copies Polylang makes.
+	 */
+	public function map_pll_skip_consent_key( $metas )
+	{
+		return is_array( $metas ) ? array_diff( $metas, array( MAP_CUSTOM_KEY_META ) ) : $metas;
+	}
+
 
 	/**
 	 * Stylesheets for the admin area.
@@ -498,6 +546,7 @@ final class MyAgilePrivacyAdmin {
 			'my-agile-privacy-c_page_my-agile-privacy-c_dashboard',
 			'my-agile-privacy-c_page_my-agile-privacy-c_stats',
 			'my-agile-privacy-c_page_my-agile-privacy-c_ab_test',
+			'my-agile-privacy-c_page_my-agile-privacy-c_optout_archive',
 			'my-agile-privacy-c_page_my-agile-privacy-c_translations',
 			'my-agile-privacy-c_page_my-agile-privacy-c_guided_wizard',
 			'my-agile-privacy-c_page_my-agile-privacy-c_trial',
@@ -519,8 +568,7 @@ final class MyAgilePrivacyAdmin {
 	}
 
 	/**
-	 * Resolves the file a callback is defined in and matches it against the
-	 * plugin directory and the WordPress core directories.
+	 * Whether a callback is defined in the plugin directory or in the WordPress core directories.
 	 *
 	 * @param  mixed $callback
 	 * @return bool
@@ -691,15 +739,13 @@ final class MyAgilePrivacyAdmin {
 			wp_enqueue_script( $this->plugin_name.'-popper', plugin_dir_url( __FILE__ ) . 'js/popper.min.js', array( 'jquery' ), $this->version, false );
 			wp_enqueue_script( $this->plugin_name.'-bootstrap', plugin_dir_url( __FILE__ ) . 'js/bootstrap.bundle.min.js', array( 'jquery' ), $this->version, false );
 			wp_enqueue_script( $this->plugin_name, plugin_dir_url( __FILE__ ) . 'js/my-agile-privacy-admin.js', array( 'jquery' ,'wp-color-picker' ), $this->version, false );
-
+			self::map_banner_image_assets( $this->plugin_name, $this->version );
 
 			wp_localize_script( $this->plugin_name, 'map_ajax',
 				array(
 					'ajax_url' 						=> admin_url( 'admin-ajax.php' ),
 					'security' 						=> wp_create_nonce( 'check_license_status' ),
-					// own nonce: the trial family writes and reaches the network, the license check
-					// only reads. ⚠️ wp_localize_script turns top level scalars into STRINGS: any
-					// value added here is compared in JS with == and never with ===
+					// localized scalars arrive as strings: compare them with == in JS
 					'trial_security' 				=> wp_create_nonce( 'map_request_trial' ),
 					'trial_b_security' 				=> wp_create_nonce( 'map_request_trial_b' ),
 			) );
@@ -751,6 +797,15 @@ final class MyAgilePrivacyAdmin {
 	*/
 	public function do_cron_sync_install_counter()
 	{
+		$rconfig = MyAgilePrivacy::get_rconfig();
+
+		if( is_array( $rconfig ) &&
+			isset( $rconfig['disable_install_counter'] ) &&
+			$rconfig['disable_install_counter'] == 1 )
+		{
+			return;
+		}
+
 		$data = $this->js_get_plugin_stats();
 
 		//if( defined( 'MAP_DEBUGGER' ) && MAP_DEBUGGER ) MyAgilePrivacy::write_log( $data );
@@ -772,18 +827,69 @@ final class MyAgilePrivacyAdmin {
 
 		MyAgilePrivacy::update_option( MAP_PLUGIN_DO_SYNC_NOW, 1 );
 
-		$multilang_enabled = MyAgilePrivacy::check_if_multilang_enabled();
-
-		if( !$multilang_enabled )
-		{
-			if( defined( 'MAP_DEBUGGER' ) && MAP_DEBUGGER ) MyAgilePrivacy::write_log( $multilang_enabled );
-
-			$this->triggered_do_cron_sync();
-		}
+		$this->triggered_do_cron_sync();
 
 		if( defined( 'MAP_DEBUGGER' ) && MAP_DEBUGGER ) MyAgilePrivacy::write_log( 'do_cron_sync end' );
 
 		return true;
+	}
+
+
+	/**
+	* Sync of the texts booked by a save of the Personal Data Policy.
+	*/
+	public function refresh_policy_texts( $again = false )
+	{
+		global $locale;
+
+		$sync_locale = $locale;
+		$result = null;
+
+		try
+		{
+			$result = $this->sync_cookies_and_fixed_texts( true );
+		}
+		catch( Exception $e )
+		{
+			$this->end_policy_texts_refresh( $sync_locale, $e );
+		}
+		catch( Error $e )
+		{
+			$this->end_policy_texts_refresh( $sync_locale, $e );
+		}
+
+		// another sync holds the lock: one more try
+		if( 'busy' === $result && true !== $again &&
+			false === wp_next_scheduled( 'map_refresh_policy_texts' ) && false === wp_next_scheduled( 'map_refresh_policy_texts_again' ) )
+		{
+			wp_schedule_single_event( time() + 60, 'map_refresh_policy_texts_again' );
+		}
+
+		return $result;
+	}
+
+	/**
+	* Second and last try of the sync booked by a save of the Personal Data Policy.
+	*/
+	public function refresh_policy_texts_again()
+	{
+		return $this->refresh_policy_texts( true );
+	}
+
+	/**
+	* Leaves the state as it was after a failed sync of the texts, without touching the flags of the regular sync.
+	*/
+	private function end_policy_texts_refresh( $sync_locale, $e )
+	{
+		global $locale;
+
+		$locale = $sync_locale;
+
+		MyAgilePrivacy::$doing_internal_write = false;
+
+		$this->release_sync_lock();
+
+		if( defined( 'MAP_DEBUGGER' ) && MAP_DEBUGGER ) MyAgilePrivacy::write_log( 'texts refresh error: ' . get_class( $e ) . ': ' . $e->getMessage() . ' @ ' . $e->getFile() . ':' . $e->getLine() );
 	}
 
 
@@ -1059,6 +1165,8 @@ final class MyAgilePrivacyAdmin {
 			}
 		}
 
+		$map_cache_finished = true;
+
 		if( $do_sync_now )
 		{
 			if( isset( $the_settings['pa'] ) &&
@@ -1066,93 +1174,10 @@ final class MyAgilePrivacyAdmin {
 				&& !( isset( $rconfig['forbid_local_js_caching'] ) && $rconfig['forbid_local_js_caching'] == 1 )
 			)
 			{
-				$cdn_basepath = 'https://localcdn.myagileprivacy.com/';
-				$manifest_file = 'version_manifest.json';
+				$map_cache = $this->map_refresh_local_cache( $rconfig, $the_settings, $this->map_local_cache_deadline() );
+				$map_cache_finished = $map_cache['finished'];
 
-				if( MAP_DEV_MODE )
-				{
-					$manifest_filename = plugin_dir_path( MAP_PLUGIN_FILENAME ) .'dev/'.$manifest_file;
-					$manifest_content  = @file_get_contents( $manifest_filename );
-					$manifest          = ( $manifest_content !== false ) ? json_decode( $manifest_content, true ) : null;
-				}
-				else
-				{
-					MyAgilePrivacy::download_remote_file( $cdn_basepath.$manifest_file, $manifest_file );
-
-					$manifest_filename = MyAgilePrivacy::get_base_directory_for_cache().$manifest_file;
-					$manifest_content  = @file_get_contents( $manifest_filename );
-					$manifest          = ( $manifest_content !== false ) ? json_decode( $manifest_content, true ) : null;
-				}
-
-				if( $manifest && isset( $manifest['manifest_version_file'] ) && isset( $manifest['files'] ) && is_array( $manifest['files'] ) )
-				{
-					if( isset( $rconfig['manifest_added_files'] ) &&
-						is_array( $rconfig['manifest_added_files'] ) &&
-						count( $rconfig['manifest_added_files'] ) > 0 )
-					{
-						foreach( $rconfig['manifest_added_files'] as $manifest_added_file_key => $manifest_added_file_value )
-						{
-							$manifest['files'][ $manifest_added_file_key ] = $manifest_added_file_value;
-						}
-					}
-
-					$manifest_assoc = array();
-
-					$manifest_assoc['manifest_version_file'] = $manifest['manifest_version_file'];
-					$manifest_assoc['files'] = array();
-
-					foreach( $manifest['files'] as $remote_file => $remote_details )
-					{
-						if( !is_array( $remote_details ) || !isset( $remote_details['version'] ) || !is_string( $remote_details['version'] ) )
-						{
-							continue;
-						}
-
-						$version = $remote_details['version'];
-						$iab = isset( $remote_details['iab'] ) ? $remote_details['iab'] : null;
-						$remote_url = $cdn_basepath . $remote_file;
-						$local_file = basename( $remote_file );
-
-						$this_item = array(
-							'filename'			=>	$local_file,
-							'version'			=> 	$version,
-							'iab'				=> 	$iab,
-							'remote_details'	=>	$remote_details,
-						);
-
-						$do_get_file = true;
-
-						if( !(
-								isset( $rconfig['allow_iab'] ) &&
-								$rconfig['allow_iab'] == 1 &&
-								$the_settings['enable_iab_tcf']
-							) &&
-							strpos( $remote_url, "MyAgilePrivacyIabTCF" ) !== false )
-						{
-							$do_get_file = false;
-						}
-
-						if( $do_get_file )
-						{
-							$manifest_assoc['files'][ $local_file ] = $this_item;
-							MyAgilePrivacy::download_remote_file( $remote_url, $local_file, $version, null );
-						}
-					}
-
-					MyAgilePrivacy::update_option( MAP_MANIFEST_ASSOC, $manifest_assoc );
-				}
-				else
-				{
-					MyAgilePrivacy::update_option( MAP_MANIFEST_ASSOC, null );
-				}
-
-				// whatever kept it out, a missing main script must not bring the sync back on every page
-				if( !MAP_DEV_MODE &&
-					!MyAgilePrivacy::cached_file_exists( 'cookie-shield.js' ) &&
-					!get_transient( 'map_download_brake' ) )
-				{
-					set_transient( 'map_download_brake', 1, 12 * HOUR_IN_SECONDS );
-				}
+				MyAgilePrivacy::refresh_iab_vendor_count( $rconfig, $the_settings );
 			}
 
 			if( defined( 'MAP_DEBUGGER' ) && MAP_DEBUGGER ) MyAgilePrivacy::write_log( 'START triggered_do_cron_sync' );
@@ -1162,7 +1187,7 @@ final class MyAgilePrivacyAdmin {
 
 			$sync_result = $this->sync_cookies_and_fixed_texts( false );
 
-			// the new license code gets its own sync: the raised flag stays
+			// a changed code gets its own sync: the raised flag stays
 			if( $sync_result === 'license_changed' )
 			{
 				$this->release_sync_lock();
@@ -1174,6 +1199,8 @@ final class MyAgilePrivacyAdmin {
 			wp_cache_delete( 'alloptions', 'options' );
 
 			$the_settings = MyAgilePrivacy::get_settings();
+
+			self::map_site_manifest_mark( $map_cache_finished );
 
 			//bof adjust last_sync data
 
@@ -1261,6 +1288,11 @@ final class MyAgilePrivacyAdmin {
 		}
 		else
 		{
+			if( !$map_lock_busy )
+			{
+				$this->map_consume_site_manifest_pending();
+			}
+
 			if( defined( 'MAP_DEBUGGER' ) && MAP_DEBUGGER ) MyAgilePrivacy::write_log( 'exiting triggered_do_cron_sync' );
 		}
 
@@ -1289,6 +1321,17 @@ final class MyAgilePrivacyAdmin {
 	{
 		if( ! $post_id || is_wp_error( $post_id ) ) return;
 
+		$baseline = self::map_translations_hashes( $translations, $is_cookie );
+
+		$json = json_encode( $baseline );
+		if( ! is_string( $json ) ) return;
+
+		update_post_meta( $post_id, "_map_translations_baseline", wp_slash( $json ) );
+	}
+
+	// Hashes of the received translations, by language.
+	private static function map_translations_hashes( $translations, $is_cookie )
+	{
 		$baseline = array();
 
 		if( is_array( $translations ) )
@@ -1306,14 +1349,274 @@ final class MyAgilePrivacyAdmin {
 			}
 		}
 
-		$json = json_encode( $baseline );
-		if( ! is_string( $json ) ) return;
+		return $baseline;
+	}
 
-		update_post_meta( $post_id, "_map_translations_baseline", wp_slash( $json ) );
+	// True when a synced policy text changes for its readers: another server text, other translations, or a local edit overwritten.
+	private static function map_fixed_text_changes( $post_id, $v, $with_multilang )
+	{
+		$hash = ( isset( $v['textual_hash'] ) && is_scalar( $v['textual_hash'] ) ) ? (string) $v['textual_hash'] : '';
+		$written = get_post_meta( $post_id, '_map_written_textual_hash', true );
+
+		if( '' !== $hash && ( !is_string( $written ) || $written !== $hash ) )
+		{
+			return true;
+		}
+
+		if( $with_multilang && isset( $v['translations'] ) && $v['translations'] )
+		{
+			$raw = get_post_meta( $post_id, '_map_translations_baseline', true );
+			$before = is_string( $raw ) ? json_decode( $raw, true ) : null;
+			$after = self::map_translations_hashes( $v['translations'], false );
+
+			if( !is_array( $before ) )
+			{
+				return true;
+			}
+
+			ksort( $before );
+			ksort( $after );
+
+			if( $before !== $after )
+			{
+				return true;
+			}
+		}
+
+		$local = get_post_meta( $post_id, '_map_local_textual_baseline', true );
+		$post = get_post( $post_id );
+
+		return ( is_string( $local ) && '' !== $local && $post && is_string( $post->post_content ) && hash( 'sha256', $post->post_content ) !== $local );
+	}
+
+	// True when a synced policy text changes for the readers of a language it already had.
+	private static function map_fixed_text_revised( $post_id, $v, $with_multilang )
+	{
+		$hash = ( isset( $v['textual_hash'] ) && is_scalar( $v['textual_hash'] ) ) ? (string) $v['textual_hash'] : '';
+		$written = get_post_meta( $post_id, '_map_written_textual_hash', true );
+
+		if( !is_string( $written ) || '' === $written )
+		{
+			$written = get_post_meta( $post_id, '_map_textual_hash', true );
+		}
+
+		if( '' !== $hash && ( !is_scalar( $written ) || (string) $written !== $hash ) )
+		{
+			return true;
+		}
+
+		if( $with_multilang && isset( $v['translations'] ) && $v['translations'] )
+		{
+			return self::map_translations_revised( $post_id, $v['translations'], false );
+		}
+
+		return false;
+	}
+
+	// True when the synced text of a service changes for the readers of a language it already had.
+	private static function map_service_text_revised( $post_id, $v, $main_written, $with_multilang )
+	{
+		if( $main_written )
+		{
+			$hash = ( isset( $v['textual_hash'] ) && is_scalar( $v['textual_hash'] ) ) ? (string) $v['textual_hash'] : '';
+			$seen = get_post_meta( $post_id, '_map_textual_hash', true );
+
+			if( '' !== $hash && ( !is_scalar( $seen ) || (string) $seen !== $hash ) )
+			{
+				return true;
+			}
+
+			$name = ( isset( $v['name'] ) && is_scalar( $v['name'] ) ) ? wp_unslash( (string) $v['name'] ) : '';
+			$stored_name = get_post_meta( $post_id, '_map_name', true );
+			$title = get_post_field( 'post_title', $post_id, 'raw' );
+
+			// the title may hold entities where the meta could not be stored
+			if( ( !is_string( $stored_name ) || $stored_name !== $name ) &&
+				is_string( $title ) && html_entity_decode( $title, ENT_QUOTES, 'UTF-8' ) !== html_entity_decode( $name, ENT_QUOTES, 'UTF-8' ) )
+			{
+				return true;
+			}
+		}
+
+		if( $with_multilang && isset( $v['translations'] ) && $v['translations'] )
+		{
+			return self::map_translations_revised( $post_id, $v['translations'], true );
+		}
+
+		return false;
+	}
+
+	// True when a language present before and after gets another text, or when no baseline was stored.
+	private static function map_translations_revised( $post_id, $translations, $is_cookie )
+	{
+		$raw = get_post_meta( $post_id, '_map_translations_baseline', true );
+		$before = is_string( $raw ) ? json_decode( $raw, true ) : null;
+
+		if( !is_array( $before ) )
+		{
+			return true;
+		}
+
+		foreach( self::map_translations_hashes( $translations, $is_cookie ) as $lang_key => $lang_hash )
+		{
+			if( isset( $before[ $lang_key ] ) && $before[ $lang_key ] !== $lang_hash )
+			{
+				return true;
+			}
+		}
+
+		return false;
+	}
+
+	// Data category keys listed for a service.
+	private static function map_service_data_categories( $post_id )
+	{
+		$raw = get_post_meta( $post_id, '_map_data_categories', true );
+		$list = is_string( $raw ) ? MyAgilePrivacy::sanitize_service_data_categories( json_decode( $raw, true ) ) : null;
+
+		return is_array( $list ) ? $list : array();
+	}
+
+	// True when a category listed by a published service gets other names.
+	private static function map_data_category_names_revised( $old_map, $new_map )
+	{
+		$old_map = is_array( $old_map ) ? $old_map : array();
+		$new_map = is_array( $new_map ) ? $new_map : array();
+		$changed = array();
+
+		foreach( array_keys( $old_map + $new_map ) as $key )
+		{
+			$before = ( isset( $old_map[ $key ]['names'] ) && is_array( $old_map[ $key ]['names'] ) ) ? $old_map[ $key ]['names'] : array();
+			$after = ( isset( $new_map[ $key ]['names'] ) && is_array( $new_map[ $key ]['names'] ) ) ? $new_map[ $key ]['names'] : array();
+
+			ksort( $before );
+			ksort( $after );
+
+			if( $before !== $after )
+			{
+				$changed[ (string) $key ] = true;
+			}
+		}
+
+		if( empty( $changed ) )
+		{
+			return false;
+		}
+
+		global $wpdb;
+
+		$rows = $wpdb->get_col( $wpdb->prepare(
+			"SELECT pm.meta_value FROM {$wpdb->posts} p
+			 INNER JOIN {$wpdb->postmeta} pm ON pm.post_id = p.ID AND pm.meta_key = '_map_data_categories'
+			 WHERE p.post_type = %s AND p.post_status = 'publish'",
+			MAP_POST_TYPE_COOKIES
+		) );
+
+		foreach( (array) $rows as $raw )
+		{
+			$list = is_string( $raw ) ? MyAgilePrivacy::sanitize_service_data_categories( json_decode( $raw, true ) ) : null;
+
+			if( !is_array( $list ) )
+			{
+				continue;
+			}
+
+			foreach( $list as $key )
+			{
+				if( isset( $changed[ $key ] ) )
+				{
+					return true;
+				}
+			}
+		}
+
+		return false;
+	}
+
+	// Books the clear of the page caches, moving one already booked so that it follows the texts written now.
+	private static function map_book_texts_cache_flush()
+	{
+		if( !MyAgilePrivacy::move_page_cache_flush() )
+		{
+			MyAgilePrivacy::schedule_page_cache_flush();
+		}
+	}
+
+	// Data categories map of the sync answer, or null when the answer does not carry a usable one.
+	private static function map_data_categories_from_answer( $action_result, $cookies, &$discarded )
+	{
+		$discarded = array();
+
+		if( !is_array( $action_result ) || !isset( $action_result['data_categories_map'] ) || !is_array( $cookies ) )
+		{
+			return null;
+		}
+
+		$map = MyAgilePrivacy::sanitize_data_categories_map( $action_result['data_categories_map'], $discarded );
+
+		if( empty( $map ) )
+		{
+			return null;
+		}
+
+		foreach( $cookies as $item )
+		{
+			if( is_array( $item ) && isset( $item['data_categories'] ) )
+			{
+				return $map;
+			}
+		}
+
+		return null;
+	}
+
+	// Stores the data categories of a synced service.
+	private static function map_apply_data_categories( $post_id, $item, $dc_map )
+	{
+		if( !is_array( $dc_map ) || empty( $dc_map ) || !$post_id || is_wp_error( $post_id ) || !is_array( $item ) )
+		{
+			return 'skip';
+		}
+
+		if( !isset( $item['data_categories'] ) )
+		{
+			delete_post_meta( $post_id, '_map_data_categories' );
+			return 'deleted';
+		}
+
+		$list = MyAgilePrivacy::sanitize_service_data_categories( $item['data_categories'] );
+
+		if( null !== $list )
+		{
+			foreach( $list as $key )
+			{
+				if( !isset( $dc_map[ $key ] ) )
+				{
+					$list = null;
+					break;
+				}
+			}
+		}
+
+		if( null === $list )
+		{
+			if( defined( 'MAP_DEBUGGER' ) && MAP_DEBUGGER ) MyAgilePrivacy::write_log( 'data_categories discarded for remote_id ' . ( ( isset( $item['remote_id'] ) && is_scalar( $item['remote_id'] ) ) ? (string) $item['remote_id'] : '?' ) );
+			return 'invalid';
+		}
+
+		$json = empty( $list ) ? '[]' : wp_json_encode( $list );
+
+		if( !is_string( $json ) )
+		{
+			return 'invalid';
+		}
+
+		update_post_meta( $post_id, '_map_data_categories', wp_slash( $json ) );
+		return 'written';
 	}
 
 	/**
-	* Snapshot of the grants carried by rconfig, for a before/after comparison
+	* Values compared before and after the sync.
 	 * @access   private
 	 */
 	private static function map_rconfig_grants( $rconfig )
@@ -1347,6 +1650,8 @@ final class MyAgilePrivacyAdmin {
 			return 'busy';
 		}
 
+		MyAgilePrivacy::settle_geo_defaults();
+
 		MyAgilePrivacy::$doing_internal_write = true;
 
 		if( defined( 'MAP_DEBUGGER' ) && MAP_DEBUGGER ) MyAgilePrivacy::write_log( "START sync_cookies_and_fixed_texts" );
@@ -1357,6 +1662,11 @@ final class MyAgilePrivacyAdmin {
 		}
 
 		$currentAndSupportedLanguages = MyAgilePrivacy::getCurrentAndSupportedLanguages();
+
+		// decided before the summary: an unusable language list leaves cookies and policies untouched
+		$map_ml_guard = MyAgilePrivacy::multilang_guard_state( $currentAndSupportedLanguages );
+		$map_write_posts = ( 0 === $map_ml_guard );
+		if( $map_ml_guard && defined( 'MAP_DEBUGGER' ) && MAP_DEBUGGER ) MyAgilePrivacy::write_log( self::map_multilang_guard_note( $currentAndSupportedLanguages, $map_ml_guard ) );
 
 		if( isset( $the_settings['default_locale'] ) )
 		{
@@ -1369,9 +1679,9 @@ final class MyAgilePrivacyAdmin {
 		$urlparts = wp_parse_url( home_url() );
 		$domain = ( is_array( $urlparts ) && isset( $urlparts['host'] ) ) ? $urlparts['host'] : '';
 
-		$bypass_cache_check = $bypass_cache;
-
-		if( !$bypass_cache_check )
+		// a discarded answer is asked again in full by the sync that writes the posts
+		$bypass_cache_check = MAP_Consent_State::bypass_due() || $bypass_cache || ( $map_write_posts && !empty( $the_settings['license_valid'] ) && $this->map_sync_resume_ask() );
+		if( !$bypass_cache_check && $map_write_posts )
 		{
 			//check for records
 
@@ -1393,17 +1703,26 @@ final class MyAgilePrivacyAdmin {
 			}
 		}
 
+		$map_bypass_reason = self::map_site_manifest_bypass( $bypass_cache_check, $the_settings );
+
 		$data_to_send = array(
-			'action'			=>	'get_cookies_and_fixed_text',
-			'software_key'		=>	MAP_SOFTWARE_KEY,
-			'hash'				=>	$the_settings['license_code'],
-			'domain'			=>	$domain,
-			'locale'			=>	$locale,
-			'version'			=>	MAP_PLUGIN_VERSION,
-			'bypass_cache'		=>	$bypass_cache_check,
-			'options_summary'	=>	$this->get_options_summary(),
-			'server_data'		=>	MyAgilePrivacy::getServerFootPrint(),
+			'action'				=>	'get_cookies_and_fixed_text',
+			'software_key'			=>	MAP_SOFTWARE_KEY,
+			'hash'					=>	$the_settings['license_code'],
+			'domain'				=>	$domain,
+			'locale'				=>	$locale,
+			'version'				=>	MAP_PLUGIN_VERSION,
+			'site_manifest_format'	=>	MAP_SITE_MANIFEST_FORMAT,
+			'bypass_cache'			=>	$bypass_cache_check,
 		);
+
+		if( $map_bypass_reason )
+		{
+			$data_to_send['bypass_reason'] = 'site_manifest';
+		}
+
+		$data_to_send['options_summary'] = $this->get_options_summary();
+		$data_to_send['server_data'] = MyAgilePrivacy::getServerFootPrint();
 
 		if( $currentAndSupportedLanguages['with_multilang'] &&
 			is_array( $currentAndSupportedLanguages['language_list_codes'] ) )
@@ -1417,7 +1736,7 @@ final class MyAgilePrivacyAdmin {
 
 		//if( defined( 'MAP_DEBUGGER' ) && MAP_DEBUGGER ) MyAgilePrivacy::write_log( $action_result );
 
-		// an answer about a license code replaced during the call is discarded
+		// an answer for a replaced code is discarded
 		wp_cache_delete( MAP_PLUGIN_SETTINGS_FIELD, 'options' );
 		wp_cache_delete( 'alloptions', 'options' );
 
@@ -1488,6 +1807,8 @@ final class MyAgilePrivacyAdmin {
 
 		if( $rr )
 		{
+			// kept until its posts are written: a discarded answer is asked again in full
+			if( MyAgilePrivacy::nullCoalesceArrayItem( $action_result, 'success', false ) && MyAgilePrivacy::nullCoalesceArrayItem( $action_result, 'valid_license', false ) ) $this->map_sync_resume_note( !$map_write_posts );
 			// values before the sync, compared further down
 			$map_pre_sync_pa = ( isset( $the_settings['pa'] ) ) ? $the_settings['pa'] : 0;
 			$map_pre_sync_rconfig = MyAgilePrivacy::get_rconfig();
@@ -1563,11 +1884,25 @@ final class MyAgilePrivacyAdmin {
 				if( $map_pre_sync_pa != $pa || $map_pre_sync_grants !== $map_post_sync_grants )
 				{
 					MyAgilePrivacy::flush_json_cache();
+
+					$map_sync_helper = new MyAgilePrivacyRegulationHelper( $the_settings );
+
+					if( !empty( $the_settings['site_and_policy_settings']['site_features_ccpa_optout_confirmed'] ) ||
+						$map_sync_helper->hasUsCapability( 'uoom', true ) || $map_sync_helper->isGppLawSelected() )
+					{
+						MyAgilePrivacy::schedule_page_cache_flush();
+					}
 				}
 
 				if( $pa != 1 )
 				{
 					MyAgilePrivacy::flush_manifest_file_cache();
+					self::map_drop_site_manifest();
+				}
+				else
+				{
+					self::map_store_site_manifest( $action_result );
+					self::map_site_manifest_mark( null );
 				}
 			}
 		}
@@ -1582,7 +1917,7 @@ final class MyAgilePrivacyAdmin {
 			$rconfig = MyAgilePrivacy::get_rconfig();
 		}
 
-		//eof licensing update part
+		//eof update part
 
 		if( $rr )
 		{
@@ -1593,6 +1928,31 @@ final class MyAgilePrivacyAdmin {
 			if( empty( $countries ) )
 			{
 				$countries = null;
+			}
+
+			$map_dc_discarded = array();
+			$map_dc_map = self::map_data_categories_from_answer( $action_result, $cookies, $map_dc_discarded );
+			$map_dc_on = ( null !== $map_dc_map );
+
+			if( defined( 'MAP_DEBUGGER' ) && MAP_DEBUGGER )
+			{
+				if( isset( $action_result['data_categories_map'] ) && !$map_dc_on ) MyAgilePrivacy::write_log( 'data_categories_map not used' );
+				if( $map_dc_discarded ) MyAgilePrivacy::write_log( array( 'data_categories_map entries discarded' => $map_dc_discarded ) );
+			}
+
+			$map_texts_revised = false;
+
+			if( $map_dc_on )
+			{
+				$map_dc_old = MyAgilePrivacy::get_option( MAP_PLUGIN_DATA_CATEGORIES_MAP, array() );
+
+				MyAgilePrivacy::update_option( MAP_PLUGIN_DATA_CATEGORIES_MAP, $map_dc_map );
+
+				if( self::map_data_category_names_revised( $map_dc_old, $map_dc_map ) )
+				{
+					MyAgilePrivacy::touch_policy_revision();
+					$map_texts_revised = true;
+				}
 			}
 
 			$sync_datetime_human = strtotime( "now" );
@@ -1619,8 +1979,7 @@ final class MyAgilePrivacyAdmin {
 				MyAgilePrivacy::nullCoalesceArrayItem( $action_result, 'valid_license', false )
 			)
 			{
-				//no action on error on multilang
-				if( $currentAndSupportedLanguages['prevent_actions'] == false )
+				if( $map_write_posts )
 				{
 					if( $run_dedupe )
 					{
@@ -1670,6 +2029,16 @@ final class MyAgilePrivacyAdmin {
 									{
 										update_post_meta( $main_post_id, "_map_country_code", ( isset( $v['country_code'] ) && is_scalar( $v['country_code'] ) ) ? sanitize_key( (string) $v['country_code'] ) : '' );
 
+										$map_dc_before = ( !$map_texts_revised && 'publish' === $this_post_status ) ? self::map_service_data_categories( $main_post_id ) : null;
+
+										self::map_apply_data_categories( $main_post_id, $v, $map_dc_map );
+
+										if( null !== $map_dc_before && $map_dc_before !== self::map_service_data_categories( $main_post_id ) )
+										{
+											MyAgilePrivacy::touch_policy_revision();
+											$map_texts_revised = true;
+										}
+
 										$do_content_sync = false;
 										$do_crit_metadata_sync = false;
 
@@ -1712,7 +2081,15 @@ final class MyAgilePrivacyAdmin {
 
 											//if( defined( 'MAP_DEBUGGER' ) && MAP_DEBUGGER ) MyAgilePrivacy::write_log( $my_post );
 
-											wp_update_post( $my_post );
+											$map_service_revised = ( !$map_texts_revised && 'publish' === $this_post_status && self::map_service_text_revised( $main_post_id, $v, $do_content_sync, $currentAndSupportedLanguages['with_multilang'] ) );
+
+											$map_service_updated = wp_update_post( $my_post );
+
+											if( $map_service_revised && $map_service_updated && !is_wp_error( $map_service_updated ) )
+											{
+												MyAgilePrivacy::touch_policy_revision();
+												$map_texts_revised = true;
+											}
 
 											if( $do_content_sync )
 											{
@@ -1830,6 +2207,8 @@ final class MyAgilePrivacyAdmin {
 
 							$main_post_id = wp_insert_post( $new_post );
 
+							self::map_apply_data_categories( $main_post_id, $v, $map_dc_map );
+
 							$this->map_store_textual_baseline( $main_post_id, true );
 
 							//if( defined( 'MAP_DEBUGGER' ) && MAP_DEBUGGER ) MyAgilePrivacy::write_log( $main_post_id );
@@ -1846,6 +2225,8 @@ final class MyAgilePrivacyAdmin {
 
 						}
 					}
+
+					$map_texts_flush = false;
 
 					foreach( $fixed_text as $k => $v )
 					{
@@ -1905,9 +2286,28 @@ final class MyAgilePrivacyAdmin {
 
 										//if( defined( 'MAP_DEBUGGER' ) && MAP_DEBUGGER ) MyAgilePrivacy::write_log( $my_post );
 
-										wp_update_post( $my_post );
+										$map_doc_revised = ( !$map_texts_revised && 'publish' === $the_post_status && self::map_fixed_text_revised( $main_post_id, $v, $currentAndSupportedLanguages['with_multilang'] ) );
+
+										if( !$map_texts_flush && self::map_fixed_text_changes( $main_post_id, $v, $currentAndSupportedLanguages['with_multilang'] ) )
+										{
+											$map_texts_flush = true;
+											self::map_book_texts_cache_flush();
+										}
+
+										$map_updated = wp_update_post( $my_post );
+
+										if( $map_doc_revised && $map_updated && !is_wp_error( $map_updated ) )
+										{
+											MyAgilePrivacy::touch_policy_revision();
+											$map_texts_revised = true;
+										}
 
 										$this->map_store_textual_baseline( $main_post_id, false );
+
+										if( $map_updated && !is_wp_error( $map_updated ) && isset( $v['textual_hash'] ) && is_scalar( $v['textual_hash'] ) && '' !== (string) $v['textual_hash'] )
+										{
+											update_post_meta( $main_post_id, '_map_written_textual_hash', (string) $v['textual_hash'] );
+										}
 
 										update_post_meta( $main_post_id, "_map_name", $v['name'] );
 										update_post_meta( $main_post_id, "_map_is_free", $v['is_free'] );
@@ -1980,9 +2380,20 @@ final class MyAgilePrivacyAdmin {
 														)
 							);
 
+							if( !$map_texts_flush )
+							{
+								$map_texts_flush = true;
+								self::map_book_texts_cache_flush();
+							}
+
 							$main_post_id = wp_insert_post( $new_post );
 
 							$this->map_store_textual_baseline( $main_post_id, false );
+
+							if( $main_post_id && !is_wp_error( $main_post_id ) && isset( $v['textual_hash'] ) && is_scalar( $v['textual_hash'] ) && '' !== (string) $v['textual_hash'] )
+							{
+								update_post_meta( $main_post_id, '_map_written_textual_hash', (string) $v['textual_hash'] );
+							}
 
 							if( $currentAndSupportedLanguages['with_multilang'] )
 							{
@@ -1995,6 +2406,7 @@ final class MyAgilePrivacyAdmin {
 							}
 						}
 					}
+					$map_resume_added = $this->map_sync_resume_clear();
 				}
 			}
 
@@ -2118,7 +2530,7 @@ final class MyAgilePrivacyAdmin {
 				}
 			}
 
-			// an answer without the lists keeps the stored ones: empty lists would put every visitor in block
+			// an answer without the lists keeps the stored ones
 			if( is_array( $countries ) )
 			{
 				MyAgilePrivacy::update_option( MAP_PLUGIN_COUNTRIES, $countries );
@@ -2130,8 +2542,8 @@ final class MyAgilePrivacyAdmin {
 			}
 		}
 
-		//parsing autoconsume_options
-
+		$map_brake_now = MAP_Consent_State::sync_apply( ( $rr && !$map_license_changed ) ? $action_result : null );
+		if( !empty( $map_resume_added ) && is_array( $rconfig ) ) $rconfig['autoconsume_options'] = self::map_merge_added_cookies( isset( $rconfig['autoconsume_options'] ) ? $rconfig['autoconsume_options'] : null, $map_resume_added );
 		if( isset( $rconfig ) && isset( $rconfig['autoconsume_options'] ) )
 		{
 			if( defined( 'MAP_DEBUGGER' ) && MAP_DEBUGGER ) MyAgilePrivacy::write_log( $rconfig['autoconsume_options'] );
@@ -2175,15 +2587,15 @@ final class MyAgilePrivacyAdmin {
 					MyAgilePrivacy::update_scan_runtime( array( 'learning_mode_last_active_timestamp' => null ) );
 				}
 
-				if( isset( $autoconsume_options['forced']['reset_consent'] ) && $autoconsume_options['forced']['reset_consent'] == 1 )
+				if( isset( $autoconsume_options['forced']['reset_consent'] ) && $autoconsume_options['forced']['reset_consent'] == 1 && !$map_brake_now )
 				{
-					$timestamp = time();
-					$the_settings['cookie_reset_timestamp'] = $timestamp;
-					MyAgilePrivacy::update_option( MAP_PLUGIN_SETTINGS_FIELD, $the_settings );
+					// written from the stored values, with the caches of the pages that carry the earlier cookie names
+					$timestamp = MAP_Consent_State::forced_reset();
 
-					// pages cached before the reset carry the earlier cookie names
-					MyAgilePrivacy::flush_json_cache();
-					MyAgilePrivacy::schedule_page_cache_flush();
+					if( false !== $timestamp )
+					{
+						$the_settings['cookie_reset_timestamp'] = $timestamp;
+					}
 				}
 
 				if( isset( $autoconsume_options['added_cookies'] ) && is_array( $autoconsume_options['added_cookies'] ) && $autoconsume_options['added_cookies'] )
@@ -2193,8 +2605,8 @@ final class MyAgilePrivacyAdmin {
 
 					if( defined( 'MAP_DEBUGGER' ) && MAP_DEBUGGER ) MyAgilePrivacy::write_log( $added_cookies );
 
-					//no action on error on multilang
-					if( $currentAndSupportedLanguages['prevent_actions'] == false )
+					if( !$map_write_posts ) $this->map_sync_resume_keep_added( $added_cookies );
+					if( $map_write_posts )
 					{
 						foreach( $added_cookies as $k => $v )
 						{
@@ -2266,6 +2678,8 @@ final class MyAgilePrivacyAdmin {
 			}
 		}
 
+		MyAgilePrivacy::seed_policy_revision();
+
 		if( $map_own_sync_lock )
 		{
 			$this->release_sync_lock();
@@ -2282,7 +2696,7 @@ final class MyAgilePrivacyAdmin {
 		}
 
 		MyAgilePrivacy::track_applied_cookie_domain();
-
+		MyAgilePrivacy::track_geo_regime( true );
 		return $map_license_changed ? 'license_changed' : true;
 	}
 
@@ -2808,7 +3222,7 @@ final class MyAgilePrivacyAdmin {
 
 
 	/**
-	 * get options summary for remote validation
+	 * get options summary
 	 *
 	 */
 	public function get_options_summary()
@@ -2832,7 +3246,7 @@ final class MyAgilePrivacyAdmin {
 			$rconfig['allow_manifest']
 		)
 		{
-			$manifest_assoc = MyAgilePrivacy::get_option( MAP_MANIFEST_ASSOC, null );
+			$manifest_assoc = self::map_summary_manifest_assoc( MyAgilePrivacy::get_option( MAP_MANIFEST_ASSOC, null ) );
 		}
 
 		$current_lang = MyAgilePrivacy::get_locale();
@@ -2853,6 +3267,7 @@ final class MyAgilePrivacyAdmin {
 
 		$can_install_and_activate = $filesystem_write_access && $zip_support && $remote_download &&
 			MyAgilePrivacy::verify_file_mods_allowed();
+		$map_langs = MyAgilePrivacy::getCurrentAndSupportedLanguages();
 
 		$other_data = array(
 			'map_version'					=>	MAP_PLUGIN_VERSION,
@@ -2864,7 +3279,10 @@ final class MyAgilePrivacyAdmin {
 			'my_agile_pixel_version'		=> 	null,
 			'my_agile_pixel_options'		=> 	null,
 			'theme_name'					=> 	null,
-			'currentAndSupportedLanguages' 	=> 	MyAgilePrivacy::getCurrentAndSupportedLanguages(),
+			'currentAndSupportedLanguages' 	=> 	$map_langs,
+			'advanced_version'				=>	$this->map_summary_advanced_version(),
+			'multilang_active_count'		=>	MyAgilePrivacy::multilang_active_count( $map_langs ),
+			'multilang_guard'				=>	MyAgilePrivacy::multilang_guard_state( $map_langs ), 'optout_archive_extract' => ( function_exists( 'map_call_advanced_get_optout_archive_extract' ) ) ? map_call_advanced_get_optout_archive_extract() : '',
 			'integrityChecks'				=>	MyAgilePrivacy::getGlobalIntegrityChecks( 'backend' ),
 			'frontend_regulation'			=>	$frontend_regulation,
 			'is_multisite'					=>	is_multisite(),
@@ -2950,9 +3368,39 @@ final class MyAgilePrivacyAdmin {
 			{
 				$cleaned_options[$k] = ( isset( $v ) ) ? '(set)' : '(not set)';
 			}
+			elseif( 'site_and_policy_settings' === $k && is_array( $v ) )
+			{
+				//the identity fields are nested here
+				foreach( $v as $sk => $sv )
+				{
+					if( is_array( $do_not_send_in_clear_settings_key ) &&
+						in_array( $sk, $do_not_send_in_clear_settings_key, true ) )
+					{
+						$v[$sk] = ( is_scalar( $sv ) && '' !== trim( (string) $sv ) ) ? '(set)' : '(not set)';
+					}
+				}
+
+				$cleaned_options[$k] = array_key_exists( 'site_type', $v ) ? array_merge( $v, array( 'site_type' => MyAgilePrivacy::sanitise_settings( 'site_type', $v['site_type'] ) ) ) : $v; if( array_key_exists( 'site_industry', $cleaned_options[$k] ) ) { $cleaned_options[$k]['site_industry'] = MyAgilePrivacy::sanitise_settings( 'site_industry', $cleaned_options[$k]['site_industry'] ); }
+			}
 			else
 			{
 				$cleaned_options[$k] = $v;
+			}
+		}
+
+		//the template values repeat the identity fields
+		if( isset( $other_data['integrityChecks']['template_config'] ) &&
+			is_array( $other_data['integrityChecks']['template_config'] ) &&
+			is_array( $do_not_send_in_clear_settings_key ) )
+		{
+			foreach( $other_data['integrityChecks']['template_config'] as $tk => $tv )
+			{
+				if( is_string( $tk ) &&
+					in_array( preg_replace( '/^(shortcode_|map_)/', '', $tk ), $do_not_send_in_clear_settings_key, true ) &&
+					!is_bool( $tv ) )
+				{
+					$other_data['integrityChecks']['template_config'][$tk] = ( is_scalar( $tv ) && '' !== trim( (string) $tv ) ) ? '(set)' : '(not set)';
+				}
 			}
 		}
 
@@ -3114,7 +3562,7 @@ final class MyAgilePrivacyAdmin {
 					if( is_array( $post_status_to_search ) &&
 						in_array( $this_post_status, $post_status_to_search ) )
 					{
-						//retrieve all meta, also customizations (punto c ecc)
+						//retrieve all meta, customizations included
 						$all_meta = get_post_meta( $main_post_id );
 
 						$key = isset( $all_meta['_map_remote_id'][0] ) ? $all_meta['_map_remote_id'][0] : null;
@@ -3184,7 +3632,7 @@ final class MyAgilePrivacyAdmin {
 			'advanced_usage'	=>	$advanced_usage,
 		);
 
-		$output = array( 'cf_nets_echo' => $this->get_cf_nets_echo() ) + $output;
+		$output = MAP_Consent_State::with_brake_echo( array( 'site_manifest_echo' => self::get_site_manifest_echo(), 'cf_nets_echo' => $this->get_cf_nets_echo() ) ) + $output;
 
 		$usage_extract = ( function_exists( 'map_call_advanced_get_usage_extract' ) ) ? map_call_advanced_get_usage_extract() : '';
 
@@ -3199,7 +3647,7 @@ final class MyAgilePrivacyAdmin {
 	}
 
 	/**
-	 * Diagnostic scalars for the summary; a field that cannot be read is null.
+	 * Diagnostic values; a field that cannot be read is null.
 	 *
 	 * @return array
 	 */
@@ -3416,6 +3864,39 @@ final class MyAgilePrivacyAdmin {
 	 * @param array $owned    keys the caller is entitled to write
 	 * @return array
 	 */
+	//company location and per-country geo switches, normalized for comparison
+	private static function map_geo_cache_signature( $settings )
+	{
+		$sp = ( is_array( $settings ) && isset( $settings['site_and_policy_settings'] ) && is_array( $settings['site_and_policy_settings'] ) )
+			? $settings['site_and_policy_settings']
+			: array();
+
+		$signature = array(
+			'base_location' => ( isset( $sp['base_location'] ) && is_scalar( $sp['base_location'] ) ) ? (string) $sp['base_location'] : '',
+		);
+
+		foreach( array( 'geo_force_optout', 'geo_force_block' ) as $map_key )
+		{
+			$on = array();
+
+			if( isset( $sp[ $map_key ] ) && is_array( $sp[ $map_key ] ) )
+			{
+				foreach( $sp[ $map_key ] as $iso => $flag )
+				{
+					if( true === $flag || 'true' === $flag || 1 === $flag || '1' === $flag )
+					{
+						$on[] = (string) $iso;
+					}
+				}
+			}
+
+			sort( $on );
+			$signature[ $map_key ] = $on;
+		}
+
+		return $signature;
+	}
+
 	private function map_reconciled_settings( $current, $owned )
 	{
 		// the delete is what makes the reread reach the database instead of the request cache
@@ -3472,6 +3953,10 @@ final class MyAgilePrivacyAdmin {
 		// Get settings
 		$the_settings = MyAgilePrivacy::get_settings();
 		$the_settings_save = $the_settings;
+		$map_ccpa_signature = self::map_ccpa_optout_signature();
+		$map_gpc_variant_before = MyAgilePrivacy::gpc_mark_variant( new MyAgilePrivacyRegulationHelper( $the_settings ) );
+
+		new MyAgilePrivacyRegulationHelper();
 
 		// keys this callback is entitled to write, collected as they are assigned
 		$map_owned_fields = array();
@@ -3487,7 +3972,7 @@ final class MyAgilePrivacyAdmin {
 			// Check nonce:
 			check_admin_referer( 'myagileprivacy-update-' . MAP_PLUGIN_SETTINGS_FIELD );
 
-			$map_locked_keys = array( 'pa', 'license_valid', 'license_user_status', 'grace_period', 'wl_b', 'summary_text', 'customer_email', 'license_name', 'missing_api_support', 'missing_api_support_timestamp', 'missing_api_support_failures_count', 'missing_api_support_failures_window_start' );
+			$map_locked_keys = array( 'pa', 'license_valid', 'license_user_status', 'grace_period', 'wl_b', 'summary_text', 'customer_email', 'license_name', 'missing_api_support', 'missing_api_support_timestamp', 'missing_api_support_failures_count', 'missing_api_support_failures_window_start', 'cookie_reset_timestamp' );
 
 			// these keys keep their stored values
 			if( ! function_exists( 'map_stats_enabled' ) || ! map_stats_enabled() )
@@ -3562,6 +4047,9 @@ final class MyAgilePrivacyAdmin {
 					$map_owned_fields[] = $key;
 				}
 			};
+			$map_banner_image_code = isset( $_POST['reset_settings'] ) ? null : self::map_banner_image_settle( $the_settings, $the_settings_save, $map_owned_fields );
+			$the_settings = in_array( 'site_and_policy_settings', $map_owned_fields, true ) ? self::map_assistant_keep_saved( $the_settings_save, $the_settings, isset( $_POST['site_and_policy_settings'] ) ? $_POST['site_and_policy_settings'] : null ) : $the_settings;
+			$the_settings = in_array( 'site_and_policy_settings', $map_owned_fields, true ) ? self::map_assistant_keep_paid( $the_settings_save, $the_settings ) : $the_settings;
 
 			//sanitize geo_force_optout (array of country_iso => bool)
 			if( isset( $the_settings['site_and_policy_settings']['geo_force_optout'] ) &&
@@ -3573,12 +4061,37 @@ final class MyAgilePrivacyAdmin {
 					$iso_clean = sanitize_key( $iso );
 					if( '' !== $iso_clean )
 					{
-						$geo_fo_clean[ $iso_clean ] = ( $val === 'true' || $val === true );
+						$geo_fo_clean[ $iso_clean ] = ( $val === 'true' || $val === true || $val === '1' || $val === 1 );
 					}
 				}
-				// the key is not claimed here: the default is an array, so this branch runs on every
-				// save, and the loop above has already claimed it when the form actually sent it
+				// not claimed here: the loop above claims it when the form sends it
 				$the_settings['site_and_policy_settings']['geo_force_optout'] = $geo_fo_clean;
+			}
+
+			//sanitize geo_force_block (array of country_iso => bool)
+			if( isset( $the_settings['site_and_policy_settings']['geo_force_block'] ) &&
+				is_array( $the_settings['site_and_policy_settings']['geo_force_block'] ) )
+			{
+				$geo_fb_clean = array();
+				foreach( $the_settings['site_and_policy_settings']['geo_force_block'] as $iso => $val )
+				{
+					$iso_clean = sanitize_key( $iso );
+					if( '' !== $iso_clean )
+					{
+						$geo_fb_clean[ $iso_clean ] = ( $val === 'true' || $val === true || $val === '1' || $val === 1 );
+					}
+				}
+				$the_settings['site_and_policy_settings']['geo_force_block'] = $geo_fb_clean;
+			}
+
+			$the_settings = self::map_keep_identity_email( $the_settings_save, $the_settings );
+
+			// with Colorado or Delaware the company name is required too: once set it can be changed, not removed
+			$the_settings = self::map_cpa_keep_identity_name( $the_settings_save, $the_settings );
+
+			if( in_array( 'site_and_policy_settings', $map_owned_fields, true ) )
+			{
+				$the_settings = self::map_assistant_server_keys( $the_settings_save, $the_settings, isset( $_POST['site_and_policy_settings'] ) ? $_POST['site_and_policy_settings'] : null );
 			}
 
 			if( $the_settings_save['is_on'] == false &&
@@ -3611,6 +4124,8 @@ final class MyAgilePrivacyAdmin {
 				$do_clear_file_cache = true;
 			}
 
+			$map_location_changed = self::map_base_location_changed( $the_settings_save, $the_settings );
+
 			if( isset( $_POST['force_sync'] ) )
 			{
 				$do_revalidation = true;
@@ -3625,10 +4140,7 @@ final class MyAgilePrivacyAdmin {
 
 			if( isset( $_POST['reset_consent'] ) )
 			{
-				$timestamp = time();
-
-				$the_settings['cookie_reset_timestamp'] = $timestamp;
-				$map_owned_fields[] = 'cookie_reset_timestamp';
+				// the generation is taken at the end of the save, from the stored values
 				$do_page_cache_flush = true;
 			}
 
@@ -3646,8 +4158,8 @@ final class MyAgilePrivacyAdmin {
 						// raised first, so that a failure below is rebuilt by the next page
 						MyAgilePrivacy::update_option( MAP_PLUGIN_VALIDATION_TIMESTAMP, null );
 						MyAgilePrivacy::update_option( MAP_PLUGIN_DO_SYNC_NOW, 1 );
-
-						MyAgilePrivacy::dropCustomPostTypesPosts();
+						// removed only when the sync below can write them again
+						if( 0 === MyAgilePrivacy::multilang_guard_state( MyAgilePrivacy::getCurrentAndSupportedLanguages() ) ) MyAgilePrivacy::dropCustomPostTypesPosts();
 
 						//refresh cookies (bypass_cache)
 						$this->sync_cookies_and_fixed_texts( true );
@@ -3715,6 +4227,7 @@ final class MyAgilePrivacyAdmin {
 				}
 
 				MyAgilePrivacy::update_option( MAP_MANIFEST_ASSOC, null );
+				self::map_drop_site_manifest(); self::map_site_manifest_note( array( 'rfp' => '', 'rv' => '' ) );
 				MyAgilePrivacy::update_option( MAP_PLUGIN_SCAN_RUNTIME, MyAgilePrivacy::get_scan_runtime_defaults() );
 			}
 
@@ -3837,7 +4350,7 @@ final class MyAgilePrivacyAdmin {
 				}
 			}
 
-			if( $do_clear_file_cache )
+			if( $do_clear_file_cache || $map_location_changed )
 			{
 				// a running sync would switch the flag off after the files are gone
 				if( !$this->take_sync_lock() )
@@ -3850,7 +4363,7 @@ final class MyAgilePrivacyAdmin {
 					{
 						// raised first, so that a partial flush is rebuilt by the next page
 						MyAgilePrivacy::update_option( MAP_PLUGIN_DO_SYNC_NOW, 1 );
-						MyAgilePrivacy::flush_manifest_file_cache();
+						if( $do_clear_file_cache ) MyAgilePrivacy::flush_manifest_file_cache();
 					}
 					finally
 					{
@@ -3896,6 +4409,7 @@ final class MyAgilePrivacyAdmin {
 				{
 					MyAgilePrivacy::update_option( MAP_PLUGIN_SETTINGS_FIELD, $the_settings );
 					MyAgilePrivacy::flush_manifest_file_cache();
+					self::map_drop_site_manifest();
 				}
 			}
 			else
@@ -3938,12 +4452,27 @@ final class MyAgilePrivacyAdmin {
 				$map_owned_fields[] = 'dont_ask_license_code_timestamp';
 			}
 
+			// after the steps that hold the sync lock; the reread below keeps the generation it writes
+			$map_reset_failed = isset( $_POST['reset_consent'] ) && false === MAP_Consent_State::admin_reset();
 			// second pass: covers the branch where the call failed and never reconciled
 			$the_settings = $this->map_reconciled_settings( $the_settings, $map_owned_fields );
+
+			$the_settings = in_array( 'site_and_policy_settings', $map_owned_fields, true ) ? self::map_assistant_minors_mark( $the_settings, isset( $_POST['map_wizard_step'] ) ? $_POST['map_wizard_step'] : null ) : $the_settings;
+			$the_settings = self::map_ccpa_drop_stale_confirmation( $the_settings, ( isset( $_POST['map_usq_optout_tick'] ) && is_string( $_POST['map_usq_optout_tick'] ) ) ? $_POST['map_usq_optout_tick'] : '', ( isset( $the_settings_save['site_and_policy_settings']['site_features_ccpa_optout_confirmed'] ) && true === $the_settings_save['site_and_policy_settings']['site_features_ccpa_optout_confirmed'] ) );
 
 			if( defined( 'MAP_DEBUGGER' ) && MAP_DEBUGGER ) MyAgilePrivacy::write_log( $the_settings );
 
 			MyAgilePrivacy::update_option( MAP_PLUGIN_SETTINGS_FIELD, $the_settings );
+
+			// a saved policy setting reaches the cached pages too
+			if( in_array( 'site_and_policy_settings', $map_owned_fields, true ) ) MyAgilePrivacy::schedule_page_cache_flush();
+
+			// cached pages carry the geolocation behavior of the previous values
+			if( self::map_geo_cache_signature( $the_settings_save ) !== self::map_geo_cache_signature( $the_settings ) ||
+				self::map_ccpa_optout_signature() !== $map_ccpa_signature )
+			{
+				$do_page_cache_flush = true;
+			}
 
 			// Let integrations react to a settings change ( old + new snapshots ).
 			do_action( 'map_settings_saved', $the_settings_save, $the_settings );
@@ -4040,13 +4569,26 @@ final class MyAgilePrivacyAdmin {
 				'cookie_shield_raw_status'	=>	$cookie_shield_raw_status,
 				'cookie_shied_value' 		=>	$cookie_shied_value,
 				'internal_error_message'	=>	( $action_result && isset( $action_result['internal_error_message'] ) ) ? $action_result['internal_error_message'] : null,
+				'banner_image'				=>	self::map_banner_image_answer( $map_banner_image_code, $the_settings ),
 			);
+
+			// the opt-out confirmation as saved, read as the page shows it
+			$map_saved_helper = new MyAgilePrivacyRegulationHelper( $the_settings );
+
+			$answer['ccpa_optout_confirmed']     = $map_saved_helper->isCcpaOptoutBoxChecked();
+			$answer['ccpa_optout_confirmed_set'] = MyAgilePrivacyRegulationHelper::getCcpaOptoutSignature();
+
+			if( MyAgilePrivacy::gpc_mark_variant( new MyAgilePrivacyRegulationHelper() ) !== $map_gpc_variant_before )
+			{
+				$answer['gpc_variant_changed'] = true;
+			}
 
 			if( $map_sync_busy )
 			{
 				$answer['sync_busy']         = true;
 				$answer['sync_busy_message'] = esc_html__( 'Settings saved. A synchronization is already running: try again in a few minutes.', 'MAP_txt' );
 			}
+			if( $map_reset_failed ) $answer['consent_reset_failed_message'] = esc_html__( 'Settings saved. Visitors\' consent choices were not reset: in a few minutes, select “Do reset given consent” again and save.', 'MAP_txt' );
 
 			if( $map_ab_locked )
 			{
@@ -4161,8 +4703,7 @@ final class MyAgilePrivacyAdmin {
 
 
 	/**
-	 * Function for fixing link (MAP_POST_TYPE_COOKIES / MAP_POST_TYPE_POLICY)
-	 * loads also css and js
+	 * Function for fixing link (MAP_POST_TYPE_COOKIES / MAP_POST_TYPE_POLICY), also loads css and js
 	 *
 	 */
 	public function map_fix_view_links( $views )
@@ -4398,6 +4939,18 @@ final class MyAgilePrivacyAdmin {
 			array( $this, 'ab_test_view' )
 		);
 
+		if( self::map_optout_archive_listed() )
+		{
+			add_submenu_page(
+				'edit.php?post_type='.MAP_POST_TYPE_COOKIES,
+				__( 'Opt-out Archive', 'MAP_txt' ),
+				__( 'Opt-out Archive', 'MAP_txt' ),
+				MyAgilePrivacy::get_capability( 'options' ),
+				MAP_POST_TYPE_COOKIES.'_optout_archive',
+				array( $this, 'optout_archive_view' )
+			);
+		}
+
 		add_submenu_page(
 			'edit.php?post_type='.MAP_POST_TYPE_COOKIES,
 			wp_kses_post( __( 'Backup & Restore', 'MAP_txt' ) ),
@@ -4595,8 +5148,7 @@ final class MyAgilePrivacyAdmin {
 	}
 
 	/**
-	 * Whether this site carries a paid license. Read from the setting and not from the bridge, which
-	 * does not exist with MAP_ENABLE_ADVANCED_INTEGRATION off.
+	 * License state read from the settings.
 	 */
 	private static function map_has_paid_license()
 	{
@@ -4610,17 +5162,12 @@ final class MyAgilePrivacyAdmin {
 	 */
 	private static function map_trial_offered()
 	{
-		// a trial of either kind keeps the item visible: a running trial B switches the three
-		// features on, and without this the page disappears exactly while it has something to say
+		// visible whenever a trial has a state to show
 		if( self::map_trial_state() !== 'none' || self::map_trial_b_state() !== 'none' )
 		{
 			return true;
 		}
 
-		// 🔴 a paid license with no trial to show has nothing on that page: what is left there is the
-		// form of the other trial, the one for sites without a license, and the server refuses it on a
-		// domain that already carries a paying accreditation. Offering it invites a customer to fill in
-		// a form and be told no
 		if( self::map_has_paid_license() )
 		{
 			return false;
@@ -4637,8 +5184,7 @@ final class MyAgilePrivacyAdmin {
 	}
 
 	/**
-	 * Whether to invite the visitor to ask for a trial. The menu item stays visible while a trial
-	 * runs - that page is where its state and end date are - but the invitation does not.
+	 * Whether to invite the visitor to ask for a trial.
 	 */
 	public static function map_trial_invitable()
 	{
@@ -4648,21 +5194,18 @@ final class MyAgilePrivacyAdmin {
 	}
 
 	/**
-	 * Trial state of this site: "active" while it runs, "requested" between the request and the
-	 * confirmation, "none" otherwise.
+	 * Trial state of this site: "active", "requested" or "none".
 	 */
 	public static function map_trial_state()
 	{
 		$rconfig = MyAgilePrivacy::get_rconfig();
 
-		// rconfig is saved verbatim: check the type before use
+		// check the type before use
 		if( is_array( $rconfig ) && isset( $rconfig['is_trial'] ) && $rconfig['is_trial'] === true )
 		{
 			return 'active';
 		}
 
-		// a trial that is over, told apart from one never asked: the server sends both keys, and
-		// without the second the page would offer the form to someone the server will refuse
 		if( is_array( $rconfig ) && isset( $rconfig['trial_used'] ) && $rconfig['trial_used'] === true )
 		{
 			return 'finished';
@@ -4670,7 +5213,7 @@ final class MyAgilePrivacyAdmin {
 
 		$asked = get_option( MAP_PLUGIN_TRIAL_REQUESTED );
 
-		// the marker expires with the link it stands for: after that the site may ask again
+		// the marker lasts as long as the confirmation link
 		if( $asked && MyAgilePrivacy::isNumericPhp8( $asked ) && ( time() - MyAgilePrivacy::intvalPhp8( $asked ) ) < ( 8 * HOUR_IN_SECONDS ) )
 		{
 			return 'requested';
@@ -4680,8 +5223,7 @@ final class MyAgilePrivacyAdmin {
 	}
 
 	/**
-	 * Trial B state for this site: active, available, used, or none. Never computed from dates here -
-	 * the server decides, against its own clock.
+	 * Trial state for a licensed site: active, available, used, or none.
 	 */
 	public static function map_trial_b_state()
 	{
@@ -4692,8 +5234,6 @@ final class MyAgilePrivacyAdmin {
 			return 'none';
 		}
 
-		// the server answers for THIS site, so used means used here. A running one arrives with its
-		// end date; without it the fifteen days are over
 		if( isset( $rconfig['trial_b_used'] ) && $rconfig['trial_b_used'] === true )
 		{
 			return ( self::map_trial_b_end() !== null ) ? 'active' : 'used';
@@ -4708,7 +5248,7 @@ final class MyAgilePrivacyAdmin {
 	}
 
 	/**
-	 * End date of a running trial B, as the server sent it, or null.
+	 * End date of the running trial, or null.
 	 */
 	public static function map_trial_b_end()
 	{
@@ -4716,7 +5256,7 @@ final class MyAgilePrivacyAdmin {
 	}
 
 	/**
-	 * True when the license was sold through a reseller: the page then sends the customer there.
+	 * True for a license sold through a reseller.
 	 */
 	public static function map_trial_is_reseller()
 	{
@@ -4726,8 +5266,7 @@ final class MyAgilePrivacyAdmin {
 	}
 
 	/**
-	 * A date key of rconfig, only when it really looks like one. A string that is not a date gives
-	 * strtotime false, and date_i18n with false prints TODAY: the site would read "active until today".
+	 * A date value, only when it looks like one.
 	 */
 	private static function map_trial_date_key( $key )
 	{
@@ -4744,8 +5283,7 @@ final class MyAgilePrivacyAdmin {
 	}
 
 	/**
-	 * End date of a running trial, or null. Comes from the license server, never computed locally:
-	 * two clocks are the defect that bit the other trial.
+	 * End date of a running trial, or null.
 	 */
 	public static function map_trial_end()
 	{
@@ -4759,9 +5297,7 @@ final class MyAgilePrivacyAdmin {
 	 */
 	public static function map_trial_plans_url( $page = '' )
 	{
-		$url = ( MAP_Helpdesk_Links::get_language_key() === 'it' )
-				? 'https://www.myagileprivacy.com/'
-				: 'https://www.myagileprivacy.com/en/';
+		$url = 'https://www.myagileprivacy.com/' . MAP_Helpdesk_Links::get_site_language_key() . '/';
 
 		$campaigns = array(
 			'stats'  => 'upsell_stats',
@@ -4788,7 +5324,7 @@ final class MyAgilePrivacyAdmin {
 	}
 
 	/**
-	 * Whether the license covers the feature of $page.
+	 * Whether the feature of $page is included.
 	 */
 	private static function map_upsell_license_includes( $page )
 	{
@@ -5002,8 +5538,7 @@ final class MyAgilePrivacyAdmin {
 	}
 
 	/**
-	 * Free trial request. Talks to the license server; the trial is only created after the
-	 * requester confirms by email.
+	 * Trial request.
 	 */
 	public function map_request_trial()
 	{
@@ -5012,18 +5547,16 @@ final class MyAgilePrivacyAdmin {
 			wp_send_json_error( array( 'code' => 'forbidden' ), 403 );
 		}
 
-		// own nonce: this family writes and reaches the network, the license check only reads
 		check_ajax_referer( 'map_request_trial', 'security' );
 
 		$name  = isset( $_POST['name'] ) ? sanitize_text_field( wp_unslash( $_POST['name'] ) ) : '';
 		$email = ( isset( $_POST['email'] ) && is_string( $_POST['email'] ) ) ? sanitize_email( wp_unslash( $_POST['email'] ) ) : '';
 		$type  = ( isset( $_POST['user_type'] ) && is_string( $_POST['user_type'] ) ) ? sanitize_key( wp_unslash( $_POST['user_type'] ) ) : '';
 
-		// the consent is OPTIONAL: the trial starts either way
+		// the consent is optional
 		$consent = ( isset( $_POST['marketing_consent'] ) && MyAgilePrivacy::looseEqualsPhp8( $_POST['marketing_consent'], 1 ) ) ? 1 : 0;
 
-		// strict rule on the name: it travels inside three messages signed by our domain, towards an
-		// address that may belong to a third party. No newlines, no markup, no length to hide in
+		// plain text only
 		$name = trim( preg_replace( '/[\r\n\t]+/', ' ', $name ) );
 		$name = preg_replace( '/\s{2,}/', ' ', $name );
 
@@ -5046,8 +5579,7 @@ final class MyAgilePrivacyAdmin {
 			$type = 'privato';
 		}
 
-		// the language is the one of the ADMINISTRATOR filling the form, not the site's:
-		// MyAgilePrivacy::get_locale() goes through get_user_locale() on WP 4.7 and later
+		// the language of the administrator filling the form, not the site's
 		$language = MAP_Helpdesk_Links::get_language_key();
 
 		$answer = MyAgilePrivacy::call_api( array(
@@ -5061,8 +5593,7 @@ final class MyAgilePrivacyAdmin {
 			'marketing_consent' => $consent,
 		) );
 
-		// the answer is saved verbatim nowhere and read defensively: an unusable response must not
-		// become a success, and must not throw on an array where a string is expected
+		// the answer is read defensively
 		if( !is_array( $answer ) || isset( $answer['internal_error_message'] ) )
 		{
 			wp_send_json_error( array( 'code' => 'unreachable' ), 502 );
@@ -5075,16 +5606,14 @@ final class MyAgilePrivacyAdmin {
 			wp_send_json_error( array( 'code' => $code ), 200 );
 		}
 
-		// remembered locally so the page does not offer a second request while the first link is
-		// still valid: the license server knows nothing until the requester confirms
+		// remembered while the confirmation link is valid
 		update_option( MAP_PLUGIN_TRIAL_REQUESTED, time() );
 
 		wp_send_json_success( array( 'email' => $email ) );
 	}
 
 	/**
-	 * Trial B request. The customer already holds a valid license, so there is nothing to confirm by
-	 * mail: the answer is the grant itself.
+	 * Trial request of a licensed site.
 	 */
 	public function map_request_trial_b()
 	{
@@ -5123,8 +5652,7 @@ final class MyAgilePrivacyAdmin {
 			wp_send_json_error( array( 'code' => $code ), 200 );
 		}
 
-		// the grant is already written on the server: without a resync the site would see nothing
-		// change for half a day while the fifteen days run
+		// resync so the new state shows at once
 		MyAgilePrivacy::update_option( MAP_PLUGIN_DO_SYNC_NOW, 1 );
 		delete_transient( 'map_sync_pause' );
 
@@ -5226,6 +5754,7 @@ final class MyAgilePrivacyAdmin {
 		}
 
 		$regulation_selected = $MyAgilePrivacyRegulationHelper->getRegulationsSelected( true );
+		$regulation_suspended = $MyAgilePrivacyRegulationHelper->getRegulationsSuspended( true );
 
 		require_once plugin_dir_path( __FILE__ ).'views/dashboard_html.php';
 	}
@@ -5501,21 +6030,11 @@ final class MyAgilePrivacyAdmin {
 	*/
 	public function plugin_action_links( $links )
 	{
-		global $locale;
-
 		$links[] = '<a href="'. get_admin_url( null, 'edit.php?post_type='.MAP_POST_TYPE_COOKIES.'&page=my-agile-privacy-c_settings' ) .'&page=my-agile-privacy-c_dashboard">'.wp_kses_post( __( 'Dashboard', 'MAP_txt' ) ).'</a>';
 		$links[] = '<a href="'. get_admin_url( null, 'edit.php?post_type='.MAP_POST_TYPE_COOKIES.'&page=my-agile-privacy-c_settings' ) .'">'.wp_kses_post( __( 'Settings', 'MAP_txt' ) ).'</a>';
-		$links[] = '<a href="https://www.myagileprivacy.com/" target="_blank">'.wp_kses_post( __( 'Support', 'MAP_txt' ) ).'</a>';
+		$links[] = '<a href="' . esc_url( MAP_Helpdesk_Links::get( 'contact' ) ) . '" target="_blank">'.wp_kses_post( __( 'Support', 'MAP_txt' ) ).'</a>';
+		$links[] = '<a href="' . esc_url( MAP_Helpdesk_Links::get( 'changelog' ) ) . '" target="_blank">'.wp_kses_post( __( 'Changelog', 'MAP_txt' ) ).'</a>';
 
-		if( $locale == 'it_IT' )
-		{
-			$links[] = '<a href="https://www.myagileprivacy.com/changelog/" target="_blank">'.wp_kses_post( __( 'Changelog', 'MAP_txt' ) ).'</a>';
-		}
-		else
-		{
-			$links[] = '<a href="https://www.myagileprivacy.com/en/changelog/" target="_blank">'.wp_kses_post( __( 'Changelog', 'MAP_txt' ) ).'</a>';
-
-		}
 		return $links;
 	}
 
@@ -5538,9 +6057,7 @@ final class MyAgilePrivacyAdmin {
 	}
 
 	/**
-	* Admin Init
-	* Set locale
-	* Add custom meta box for handling custom field edit
+	* Admin Init: locale and custom meta boxes
 	 * @access   public
 	*/
 	public function admin_init_and_add_meta_box()
@@ -5573,13 +6090,155 @@ final class MyAgilePrivacyAdmin {
 		{
 			MyAgilePrivacy::update_option( MAP_PLUGIN_DB_VERSION, MAP_PLUGIN_DB_VERSION_NUMBER );
 		}
+		elseif( is_scalar( $db_version ) && MyAgilePrivacy::intvalPhp8( $db_version ) < 2 &&
+			!( defined( 'DOING_AJAX' ) && DOING_AJAX ) && MyAgilePrivacy::map_can_edit() )
+		{
+			$this->map_iab_module_gate();
+		}
+		elseif( is_scalar( $db_version ) && MyAgilePrivacy::intvalPhp8( $db_version ) < 3 &&
+			!( defined( 'DOING_AJAX' ) && DOING_AJAX ) && MyAgilePrivacy::map_can_edit() )
+		{
+			self::map_retire_us_notices();
+		}
+	}
+
+	/**
+	 * Removes the persistent notices no longer in use, then refreshes the cached pages once.
+	 */
+	private static function map_retire_us_notices()
+	{
+		if( class_exists( 'MAP_Admin_Notice_Manager' ) )
+		{
+			$manager = MAP_Admin_Notice_Manager::instance();
+
+			foreach( array( 'map_us_sens_attestation_missing', 'map_us_sens_mechanism_missing', 'map_ccpa_limit_own_notice', 'map_us_cpa_refusal_unrecorded', 'map_ccpa_optout_tools_off' ) as $notice_id )
+			{
+				$manager->remove( $notice_id );
+			}
+		}
+
+		MyAgilePrivacy::update_option( MAP_PLUGIN_DB_VERSION, 3 );
+		MyAgilePrivacy::flush_json_cache();
+		MyAgilePrivacy::schedule_page_cache_flush();
+	}
+
+	/**
+	 * Moves the stored version on once the local advertising module is the current one.
+	 */
+	private function map_iab_module_gate()
+	{
+		$since_key = MAP_PLUGIN_DB_KEY_PREFIX . '_iab_gate_since';
+		$state     = self::map_local_iab_module_state();
+		$since     = MyAgilePrivacy::get_option( $since_key, null );
+		$since     = is_scalar( $since ) ? MyAgilePrivacy::intvalPhp8( $since ) : 0;
+
+		$waiting = ( 'old' === $state || 'missing' === $state );
+
+		if( 'missing' === $state && $since > 0 )
+		{
+			$last = MyAgilePrivacy::get_option( MAP_PLUGIN_DO_SYNC_LAST_EXECUTION, null );
+			$last = is_scalar( $last ) ? MyAgilePrivacy::intvalPhp8( $last ) : 0;
+
+			// a sync ended since the first check and left no local copy
+			if( $last > $since )
+			{
+				if( defined( 'MAP_DEBUGGER' ) && MAP_DEBUGGER ) MyAgilePrivacy::write_log( 'map_iab_module_gate: no local module after a sync, gate passed' );
+
+				$waiting = false;
+			}
+		}
+
+		if( $waiting && $since > 0 && time() - $since > DAY_IN_SECONDS )
+		{
+			if( defined( 'MAP_DEBUGGER' ) && MAP_DEBUGGER ) MyAgilePrivacy::write_log( 'map_iab_module_gate: local module still not current after a day, gate passed' );
+
+			$waiting = false;
+		}
+
+		if( !$waiting )
+		{
+			MyAgilePrivacy::update_option( MAP_PLUGIN_DB_VERSION, 2 );
+			delete_option( $since_key );
+			MyAgilePrivacy::schedule_page_cache_flush();
+			return;
+		}
+
+		if( $since <= 0 )
+		{
+			MyAgilePrivacy::update_option( $since_key, time() );
+		}
+
+		if( get_transient( 'map_iab_gate_retry' ) )
+		{
+			return;
+		}
+
+		set_transient( 'map_iab_gate_retry', 1, HOUR_IN_SECONDS );
+
+		// a missing copy is fetched by the sync as it is
+		if( 'missing' === $state )
+		{
+			MyAgilePrivacy::update_option( MAP_PLUGIN_DO_SYNC_NOW, 1 );
+			return;
+		}
+
+		// aged, so that the sync replaces it once the new one is in hand
+		$directory = MyAgilePrivacy::get_base_directory_for_cache();
+		$file      = $directory ? $directory . 'MyAgilePrivacyIabTCF.js' : '';
+
+		if( '' === $file || !function_exists( 'touch' ) || !@touch( $file, time() - 2 * DAY_IN_SECONDS ) )
+		{
+			if( defined( 'MAP_DEBUGGER' ) && MAP_DEBUGGER ) MyAgilePrivacy::write_log( 'map_iab_module_gate: local module not aged, no sync asked' );
+			return;
+		}
+
+		clearstatcache( true, $file );
+
+		MyAgilePrivacy::update_option( MAP_PLUGIN_DO_SYNC_NOW, 1 );
+	}
+
+	/**
+	 * State of the advertising module that pages load from the local copy: 'current', 'old', 'missing' before a sync fetched it, or 'skip' when they do not load it from there.
+	 */
+	private static function map_local_iab_module_state()
+	{
+		$settings = MyAgilePrivacy::get_settings();
+		$rconfig  = MyAgilePrivacy::get_rconfig();
+
+		$local = ( isset( $settings['pa'] ) && MyAgilePrivacy::looseEqualsPhp8( $settings['pa'], 1 ) &&
+			!empty( $settings['enable_iab_tcf'] ) &&
+			is_array( $rconfig ) && isset( $rconfig['allow_iab'] ) && MyAgilePrivacy::looseEqualsPhp8( $rconfig['allow_iab'], 1 ) &&
+			!( isset( $rconfig['forbid_local_js_caching'] ) && MyAgilePrivacy::looseEqualsPhp8( $rconfig['forbid_local_js_caching'], 1 ) ) );
+
+		$directory = MyAgilePrivacy::get_base_directory_for_cache();
+		$file      = $directory ? $directory . 'MyAgilePrivacyIabTCF.js' : '';
+
+		if( !$local || '' === $file )
+		{
+			return 'skip';
+		}
+
+		if( !is_file( $file ) )
+		{
+			return 'missing';
+		}
+
+		$content = @file_get_contents( $file );
+
+		if( !is_string( $content ) || !preg_match( '/^\/\/ Version: ([0-9]+(?:\.[0-9]+)*)/', $content, $matches ) )
+		{
+			return 'old';
+		}
+
+		$min = MyAgilePrivacy::site_manifest_min_version( 'iab' );
+
+		return ( '' !== $min && version_compare( $matches[1], $min, '>=' ) && false !== strpos( $content, 'MAPIABTCF_acceptAllSkips' ) ) ? 'current' : 'old';
 	}
 
 
 
 	/**
-	* metabox render function
-	* renders remote_id
+	* metabox render function: remote_id
 	* @access   public
 	*/
 	public function metabox_map_remote_id()
@@ -5605,8 +6264,7 @@ final class MyAgilePrivacyAdmin {
 	}
 
 	/**
-	 * metabox render function
-	 * render name
+	 * metabox render function: name
 	 * @access   public
 	*/
 	public function metabox_map_name()
@@ -5630,8 +6288,7 @@ final class MyAgilePrivacyAdmin {
 	}
 
 	/**
-	 * metabox render function
-	 * renders is_free
+	 * metabox render function: is_free
 	 * @access   public
 	*/
 	public function metabox_is_free()
@@ -5692,8 +6349,7 @@ final class MyAgilePrivacyAdmin {
 
 
 	/**
-	 * metabox render function
-	 * renders allow_sync
+	 * metabox render function: allow_sync
 	 * @access   public
 	*/
 	public function metabox_map_allow_sync()
@@ -5742,8 +6398,7 @@ final class MyAgilePrivacyAdmin {
 
 
 	/**
-	 * metabox render function
-	 * renders is_necessary
+	 * metabox render function: is_necessary
 	 * @access   public
 	*/
 	public function metabox_map_is_necessary()
@@ -5817,8 +6472,7 @@ final class MyAgilePrivacyAdmin {
 	}
 
 	/**
-	 * metabox render function
-	 * renders installation method
+	 * metabox render function: installation method
 	 * @access   public
 	*/
 	public function metabox_script_installation()
@@ -6486,7 +7140,10 @@ final class MyAgilePrivacyAdmin {
 					$rconfig['disable_cronjob'] == 1 ) )
 			{
 				//refresh texts
-				wp_schedule_single_event( time() + 5, 'my_agile_privacy_do_cron_sync_once_day_hook' );
+				if( false === wp_next_scheduled( 'map_refresh_policy_texts' ) )
+				{
+					wp_schedule_single_event( time() + 5, 'map_refresh_policy_texts' );
+				}
 			}
 		}
 
@@ -6929,16 +7586,19 @@ final class MyAgilePrivacyAdmin {
 									echo "<div>";
 
 									$regulation_selected = $MyAgilePrivacyRegulationHelper->getRegulationsSelected( true );
+									$regulation_suspended = $MyAgilePrivacyRegulationHelper->getRegulationsSuspended( true );
 
 									if( count( $regulation_selected ) > 0 )
 									{
 										foreach( $regulation_selected as $reg )
 										{
+											$map_reg_suspended = in_array( $reg, $regulation_suspended, true );
+											if( $map_reg_suspended ) { MyAgilePrivacyAdmin::map_print_suspended_open(); }
 											?>
 												<span class="badge rounded-pill bg-primary">
 													<?php echo esc_html( $reg ); ?>
 												</span>
-											<?php
+											<?php if( $map_reg_suspended ) { MyAgilePrivacyAdmin::map_print_suspended_close(); }
 										}
 									}
 									else
@@ -7641,21 +8301,24 @@ final class MyAgilePrivacyAdmin {
 		// a new installation has nothing to refresh
 		if( $installed_version === false && !is_array( MyAgilePrivacy::get_option( MAP_PLUGIN_SETTINGS_FIELD, false ) ) )
 		{
-			return;
+			MAP_Consent_State::new_install_store(); MyAgilePrivacy::us_refusal_adopt_mark(); return;
 		}
 
 		if( defined( 'MAP_DEBUGGER' ) && MAP_DEBUGGER ) MyAgilePrivacy::write_log( 'map_check_post_update_transient: version changed, calling post-update routine' );
 
 		//Runs the post-update routine once; it is idempotent.
-		$this->map_post_update_routine();
+		$this->map_post_update_routine( $installed_version );
 	}
 
 	//post-update routine: runs once on the first request after a MAP plugin update
-	public function map_post_update_routine()
+	public function map_post_update_routine( $prev_version = null )
 	{
 		if( defined( 'MAP_DEBUGGER' ) && MAP_DEBUGGER ) MyAgilePrivacy::write_log( 'map_post_update_routine called after plugin update' );
 
-		MyAgilePrivacy::flush_manifest_file_cache();
+		// before anything that may write the generation
+		MyAgilePrivacy::seed_policy_revision_on_update( $prev_version );
+
+		MyAgilePrivacy::us_refusal_adopt_mark(); MyAgilePrivacy::flush_manifest_file_cache();
 		// Invalidate the JSON cache since cookie data has changed
 		MyAgilePrivacy::flush_json_cache();
 		// third-party page caches are cleared in a request of their own
@@ -7663,6 +8326,7 @@ final class MyAgilePrivacyAdmin {
 
         MyAgilePrivacy::update_option( MAP_PLUGIN_VALIDATION_TIMESTAMP, null );
         MyAgilePrivacy::update_option( MAP_PLUGIN_DO_SYNC_NOW, 1 );
+		MyAgilePrivacy::update_option( MAP_MANIFEST_ASSOC, null );
 
 		// rows left by earlier versions
 		delete_option( MAP_PLUGIN_DB_KEY_PREFIX . 'sync_in_progress' );
@@ -7683,6 +8347,7 @@ final class MyAgilePrivacyAdmin {
 	{
 		add_action( 'activated_plugin', array( $this, 'map_on_pixel_toggled' ), 10, 1 );
 		add_action( 'deactivated_plugin', array( $this, 'map_on_pixel_toggled' ), 10, 1 );
+		add_action( 'deactivated_plugin', array( 'MyAgilePrivacy', 'track_geo_regime_on_deactivation' ), 10, 1 );
 
 		if( defined( 'MAPX_PLUGIN_SETTINGS_FIELD' ) && is_string( MAPX_PLUGIN_SETTINGS_FIELD ) && MAPX_PLUGIN_SETTINGS_FIELD !== '' )
 		{
@@ -7698,7 +8363,7 @@ final class MyAgilePrivacyAdmin {
 	}
 
 	/**
-	 * Count and fingerprint of the stored Cloudflare list, as a JSON string for the summary.
+	 * State of the stored network list, as a JSON string.
 	 *
 	 * @return string
 	 */
@@ -7747,5 +8412,2189 @@ final class MyAgilePrivacyAdmin {
 		$json = wp_json_encode( $echo );
 
 		return ( is_string( $json ) ) ? $json : '{"n":-1,"h":""}';
+	}
+
+	/**
+	 * Menu visibility for the "Opt-out Archive" item: tools on, or rows still to be kept.
+	 */
+	private static function map_optout_archive_listed()
+	{
+		if( MyAgilePrivacy::us_tools_on() || MyAgilePrivacy::us_refusal_archive_on() )
+		{
+			return true;
+		}
+
+		return ( function_exists( 'map_call_advanced_optout_archive_has_rows' ) && map_call_advanced_optout_archive_has_rows() );
+	}
+
+	/**
+	 * Opt-out Archive view
+	 */
+	public function optout_archive_view()
+	{
+		if( !MyAgilePrivacy::map_can_edit() )
+		{
+			return;
+		}
+
+		$rendered = function_exists( 'map_call_advanced_render_optout_archive' ) ? map_call_advanced_render_optout_archive() : false;
+
+		if( true === $rendered )
+		{
+			return;
+		}
+
+		echo '<div class="wrap" id="my_agile_privacy_backend">';
+		echo '<h1>' . esc_html__( 'Opt-out Archive', 'MAP_txt' ) . '</h1>';
+
+		if( null === $rendered )
+		{
+			echo '<div class="notice notice-error inline"><p>' . esc_html__( 'Unknown error.', 'MAP_txt' ) . '</p></div>';
+		}
+		else
+		{
+			echo '<div class="notice notice-warning inline"><p>' . esc_html( self::map_ccpa_tools_off_text() ) . '</p></div>';
+		}
+
+		echo '</div>';
+	}
+
+	/**
+	 * Text shown while the opt-out tools are not available.
+	 */
+	public static function map_ccpa_tools_off_text()
+	{
+		return __( 'The link, the tab and the Opt-out Archive are provided by the plugin\'s advanced features, which are not active on this site right now. The advanced features are installed and activated automatically with your license: if this message does not go away, contact support.', 'MAP_txt' ) . ' ' . __( 'Until then, keep each request and response for 24 months.', 'MAP_txt' );
+	}
+
+	/**
+	 * Caption and shortcode of each U.S. state privacy link, by kind.
+	 *
+	 * @return array kind => array( caption, shortcode )
+	 */
+	public static function map_us_link_shortcodes()
+	{
+		return array(
+			'sale'         => array( __( 'The shortcode for the “Do Not Sell or Share My Personal Information” link is:', 'MAP_txt' ), '[myagileprivacy_do_not_sell]' ),
+			'other_states' => array( __( 'The shortcode for the “Do Not Sell or Share My Personal Information” and “Other U.S. State Privacy Choices” links is:', 'MAP_txt' ), '[myagileprivacy_do_not_sell]' ),
+			'choices'      => array( __( 'The shortcode for the “Your Privacy Choices” link is:', 'MAP_txt' ), '[myagileprivacy_do_not_sell]' ),
+			'limit'        => array( __( 'The shortcode for the “Limit the Use of My Sensitive Personal Information” link is:', 'MAP_txt' ), '[myagileprivacy_limit_use]' ),
+		);
+	}
+
+	/**
+	 * Kinds of the U.S. state privacy links that are on.
+	 *
+	 * @return array
+	 */
+	public static function map_us_links_on()
+	{
+		$helper = new MyAgilePrivacyRegulationHelper();
+		$on     = array();
+
+		if( 'ca' === MyAgilePrivacy::us_optout_variant( $helper ) )
+		{
+			$on[] = MyAgilePrivacy::ccpa_other_states_on( $helper ) ? 'other_states' : 'sale';
+		}
+
+		if( MyAgilePrivacy::us_choices_on( $helper ) )
+		{
+			$on[] = 'choices';
+		}
+
+		if( MyAgilePrivacy::ccpa_limit_on( $helper ) )
+		{
+			$on[] = 'limit';
+		}
+
+		return $on;
+	}
+
+	/**
+	 * State of the opt-out tools as the saved settings describe it, for the page cache.
+	 */
+	private static function map_ccpa_optout_signature()
+	{
+		$helper   = new MyAgilePrivacyRegulationHelper();
+		$settings = MyAgilePrivacy::get_settings();
+		$us_sens  = $helper->getUsSensitiveAnswers();
+
+		return array(
+			$us_sens['sensitive'],
+			$us_sens['cat'],
+			$us_sens['mode'],
+			$us_sens['child'],
+			$helper->getGppSensitive(),
+			$helper->getGppUsSections( $helper->isGppRegionReady() ),
+			$helper->getGppNotices(),
+			$helper->getGppMinors(),
+			MyAgilePrivacy::iab_sf1_mode( $helper ),
+			MyAgilePrivacy::ccpa_limit_on( $helper ),
+			$helper->isCcpaOptoutConfirmed(),
+			$helper->isCcpaSensitiveBeyond(),
+			array_keys( $helper->getUsRegulationsSelected() ),
+			$helper->getUsAnswers(),
+			MyAgilePrivacy::ccpa_other_states_on( $helper ),
+			MyAgilePrivacy::us_profiling_on( $helper ),
+			MyAgilePrivacy::us_optout_variant( $helper ),
+			MyAgilePrivacy::us_tools_on( $helper ),
+			MyAgilePrivacy::us_choices_on( $helper ),
+			MyAgilePrivacy::us_link_section( $helper ),
+			$helper->isGpcStrict(),
+			$helper->usNoProactive(), $helper->usKeepRefusal(),
+			$helper->usConsentFlowsAvailable(),
+			$helper->getConsentController(),
+			( isset( $settings['is_cookie_policy_url'] ) && $settings['is_cookie_policy_url'] ),
+			( isset( $settings['cookie_policy_page'] ) && is_scalar( $settings['cookie_policy_page'] ) ) ? (string) $settings['cookie_policy_page'] : '',
+		);
+	}
+
+	/**
+	 * Keeps the opt-out confirmation only while it covers the links the answers enable; with a new tick, records them.
+	 *
+	 * @param array  $settings settings about to be saved
+	 * @param string $tick_set links shown when the box was ticked, '' when the request does not carry them
+	 * @param bool   $was_ticked whether the box was ticked in the settings before the save
+	 * @return array
+	 */
+	public static function map_ccpa_drop_stale_confirmation( $settings, $tick_set = '', $was_ticked = false )
+	{
+		if( !is_array( $settings ) ||
+			!isset( $settings['site_and_policy_settings'] ) ||
+			!is_array( $settings['site_and_policy_settings'] ) ||
+			!( isset( $settings['pa'] ) && MyAgilePrivacy::looseEqualsPhp8( $settings['pa'], 1 ) ) )
+		{
+			return $settings;
+		}
+
+		$sp        = $settings['site_and_policy_settings'];
+		$ticked    = ( isset( $sp['site_features_ccpa_optout_confirmed'] ) && true === $sp['site_features_ccpa_optout_confirmed'] );
+		$tick_set  = MyAgilePrivacyRegulationHelper::readCcpaOptoutSet( $tick_set );
+		$saved_set = MyAgilePrivacyRegulationHelper::readCcpaOptoutSet( isset( $sp['ccpa_optout_confirmed_set'] ) ? $sp['ccpa_optout_confirmed_set'] : '' );
+
+		$helper    = new MyAgilePrivacyRegulationHelper( $settings );
+		$set       = $helper->getCcpaOptoutSet();
+		$confirm   = $helper->getCcpaConfirmableSet();
+		$keep      = $helper->isCcpaOptoutConfirmable();
+		$hold      = $helper->keepsCcpaConfirmationOnSave( $ticked, $tick_set, ( true === $was_ticked ) );
+
+		// the request settings must not linger in the shared helper state
+		new MyAgilePrivacyRegulationHelper();
+
+		// a tick given on the page records the links shown now, the smaller set when the list shrank before saving
+		if( $ticked && '' !== $tick_set && $tick_set !== $saved_set && MyAgilePrivacyRegulationHelper::isCcpaOptoutSetWithin( $set, $tick_set ) )
+		{
+			$saved_set = $set;
+		}
+
+		if( ( $ticked || $hold ) && $keep && MyAgilePrivacyRegulationHelper::isCcpaOptoutSetWithin( $confirm, $saved_set ) )
+		{
+			$settings['site_and_policy_settings']['site_features_ccpa_optout_confirmed'] = true;
+			$settings['site_and_policy_settings']['ccpa_optout_confirmed_set'] = $saved_set;
+		}
+		else
+		{
+			$settings['site_and_policy_settings']['site_features_ccpa_optout_confirmed'] = false;
+			$settings['site_and_policy_settings']['ccpa_optout_confirmed_set'] = '';
+		}
+
+		return $settings;
+	}
+
+	/**
+	 * Policy Assistant keys the form does not write: the newsletter confirmation date, the confirmed links, the age bands rule.
+	 *
+	 * @param array $before settings before the save
+	 * @param array $after settings about to be saved
+	 * @param mixed $posted the posted Policy Assistant fields
+	 * @return array
+	 */
+	private static function map_assistant_server_keys( $before, $after, $posted )
+	{
+		if( !is_array( $after ) || !isset( $after['site_and_policy_settings'] ) || !is_array( $after['site_and_policy_settings'] ) )
+		{
+			return $after;
+		}
+
+		$old = ( is_array( $before ) && isset( $before['site_and_policy_settings'] ) && is_array( $before['site_and_policy_settings'] ) ) ? $before['site_and_policy_settings'] : array();
+		$sp  = $after['site_and_policy_settings'];
+
+		// only the server writes these
+		foreach( array( 'pe_confirm_signature', 'pe_confirm_time', 'ccpa_optout_confirmed_set', 'site_features_minors_asked' ) as $key )
+		{
+			if( array_key_exists( $key, $old ) )
+			{
+				$sp[ $key ] = $old[ $key ];
+			}
+			else
+			{
+				unset( $sp[ $key ] );
+			}
+		}
+
+		if( is_array( $posted ) && array_key_exists( 'pe_confirm_signature', $posted ) )
+		{
+			$signature = MyAgilePrivacy::sanitise_settings( 'pe_confirm_signature', $posted['pe_confirm_signature'] );
+			$stored    = ( isset( $old['pe_confirm_signature'] ) && is_string( $old['pe_confirm_signature'] ) ) ? $old['pe_confirm_signature'] : '';
+
+			$sp['pe_confirm_signature'] = $signature;
+
+			if( '' === $signature )
+			{
+				unset( $sp['pe_confirm_time'] );
+			}
+			elseif( $signature !== $stored )
+			{
+				$sp['pe_confirm_time'] = time();
+			}
+		}
+
+		$after['site_and_policy_settings'] = $sp;
+
+		return self::map_us_child_bands_rule( $after );
+	}
+
+	/**
+	 * Keeps the stored company name when Colorado or Delaware is selected and the new one has no visible text.
+	 *
+	 * @param array $before settings before the save
+	 * @param array $after settings about to be saved
+	 * @return array
+	 */
+	private static function map_cpa_keep_identity_name( $before, $after )
+	{
+		if( !is_array( $before ) ||
+			!is_array( $after ) ||
+			!isset( $before['site_and_policy_settings']['identity_name'] ) ||
+			!isset( $after['site_and_policy_settings'] ) ||
+			!is_array( $after['site_and_policy_settings'] ) ||
+			MyAgilePrivacyRegulationHelper::isControllerNameEmpty( $before['site_and_policy_settings']['identity_name'] ) ||
+			!MyAgilePrivacyRegulationHelper::isControllerNameEmpty( isset( $after['site_and_policy_settings']['identity_name'] ) ? $after['site_and_policy_settings']['identity_name'] : '' ) )
+		{
+			return $after;
+		}
+
+		$helper   = new MyAgilePrivacyRegulationHelper( $after );
+		$colorado = $helper->isColoradoSelected();
+		$selected = $helper->getUsRegulationsSelected();
+		$delaware = ( isset( $after['pa'] ) && is_scalar( $after['pa'] ) && MyAgilePrivacy::looseEqualsPhp8( $after['pa'], 1 ) && isset( $selected['dpdpa'] ) );
+
+		// the request settings must not linger in the shared helper state
+		new MyAgilePrivacyRegulationHelper();
+
+		if( $colorado || $delaware )
+		{
+			$after['site_and_policy_settings']['identity_name'] = $before['site_and_policy_settings']['identity_name'];
+		}
+
+		return $after;
+	}
+
+	/**
+	* Notes a sync answer whose posts are not written yet; a discarded one also counts.
+	*/
+	private function map_sync_resume_note( $discarded )
+	{
+		$mark = MyAgilePrivacy::get_option( MAP_PLUGIN_SYNC_RESUME, null );
+		$pending = is_array( $mark );
+
+		if( $pending && !$discarded )
+		{
+			return;
+		}
+
+		$mark = $this->map_sync_resume_read();
+		$mark['count'] = $discarded ? $mark['count'] + 1 : $mark['count'];
+
+		MyAgilePrivacy::update_option( MAP_PLUGIN_SYNC_RESUME, $mark );
+	}
+
+	/**
+	* The stored note with its fields checked, or a new one.
+	*/
+	private function map_sync_resume_read()
+	{
+		$mark = MyAgilePrivacy::get_option( MAP_PLUGIN_SYNC_RESUME, null );
+		$pending = is_array( $mark );
+		$out = array(
+			'since'	=>	( $pending && isset( $mark['since'] ) && is_scalar( $mark['since'] ) ) ? MyAgilePrivacy::intvalPhp8( $mark['since'] ) : time(),
+			'count'	=>	( $pending && isset( $mark['count'] ) && is_scalar( $mark['count'] ) ) ? MyAgilePrivacy::intvalPhp8( $mark['count'] ) : 0,
+		);
+
+		if( $pending && isset( $mark['asked'] ) && is_scalar( $mark['asked'] ) )
+		{
+			$out['asked'] = MyAgilePrivacy::intvalPhp8( $mark['asked'] );
+		}
+
+		if( $pending && isset( $mark['added'] ) && is_array( $mark['added'] ) )
+		{
+			$out['added'] = array_values( array_map( 'strval', array_filter( $mark['added'], 'is_scalar' ) ) );
+		}
+
+		return $out;
+	}
+
+	/**
+	* Whether a pending note asks for the whole answer now.
+	*/
+	private function map_sync_resume_ask()
+	{
+		if( !is_array( MyAgilePrivacy::get_option( MAP_PLUGIN_SYNC_RESUME, null ) ) )
+		{
+			return false;
+		}
+
+		$mark = $this->map_sync_resume_read();
+
+		if( isset( $mark['asked'] ) && abs( time() - $mark['asked'] ) < 12 * HOUR_IN_SECONDS )
+		{
+			return false;
+		}
+
+		$mark['asked'] = time();
+
+		MyAgilePrivacy::update_option( MAP_PLUGIN_SYNC_RESUME, $mark );
+
+		return true;
+	}
+
+	/**
+	* Keeps services to publish for the sync that writes the posts.
+	*/
+	private function map_sync_resume_keep_added( $added )
+	{
+		$mark = $this->map_sync_resume_read();
+		$kept = isset( $mark['added'] ) ? $mark['added'] : array();
+
+		foreach( $added as $item )
+		{
+			if( is_scalar( $item ) && !in_array( (string) $item, $kept, true ) )
+			{
+				$kept[] = (string) $item;
+			}
+		}
+
+		$mark['added'] = $kept;
+
+		MyAgilePrivacy::update_option( MAP_PLUGIN_SYNC_RESUME, $mark );
+	}
+
+	/**
+	* Clears the note once the posts of the answer are written; returns the services it kept.
+	*/
+	private function map_sync_resume_clear()
+	{
+		if( !is_array( MyAgilePrivacy::get_option( MAP_PLUGIN_SYNC_RESUME, null ) ) )
+		{
+			return array();
+		}
+
+		$mark = $this->map_sync_resume_read();
+
+		delete_option( MAP_PLUGIN_SYNC_RESUME );
+		MyAgilePrivacy::drop_option_cache( MAP_PLUGIN_SYNC_RESUME );
+
+		return isset( $mark['added'] ) ? $mark['added'] : array();
+	}
+
+	/**
+	* Adds kept services to the automatic options of the answer.
+	*/
+	private static function map_merge_added_cookies( $raw, $added )
+	{
+		$options = is_string( $raw ) ? json_decode( $raw, true ) : null;
+
+		if( !is_array( $options ) )
+		{
+			$options = array();
+		}
+
+		if( !isset( $options['forced'] ) || !is_array( $options['forced'] ) )
+		{
+			$options['forced'] = array();
+		}
+
+		$list = ( isset( $options['added_cookies'] ) && is_array( $options['added_cookies'] ) ) ? $options['added_cookies'] : array();
+		$options['added_cookies'] = array_values( array_unique( array_merge( array_map( 'strval', array_filter( $list, 'is_scalar' ) ), $added ) ) );
+
+		$json = json_encode( $options );
+
+		return is_string( $json ) ? $json : $raw;
+	}
+
+	/**
+	* Log line for a sync that leaves cookies and policies untouched.
+	*/
+	private static function map_multilang_guard_note( $langs, $state )
+	{
+		global $sitepress;
+
+		// read from the plugins themselves: with the default language undetermined the flags of the list are already off
+		$found = array(
+			'wpml'				=>	function_exists( 'icl_object_id' ) && $sitepress,
+			'polylang'			=>	defined( 'POLYLANG_FILE' ) && function_exists( 'pll_default_language' ),
+			'falang'			=>	function_exists( 'FALANG' ) && function_exists( 'falang_default_language' ),
+			'translatepress'	=>	defined( 'TRP_PLUGIN_VERSION' ),
+			'weglot'			=>	class_exists( 'Weglot\Parser\Parser' ),
+		);
+		$plugin = implode( ',', array_keys( array_filter( $found ) ) );
+
+		if( 2 === $state )
+		{
+			$reason = 'default language not determined';
+		}
+		elseif( empty( $langs['language_list_codes'] ) )
+		{
+			$reason = 'empty language list';
+		}
+		else
+		{
+			$reason = 'default language not in the list';
+		}
+
+		if( function_exists( 'wp_doing_cron' ) ? wp_doing_cron() : ( defined( 'DOING_CRON' ) && DOING_CRON ) )
+		{
+			$context = 'cron';
+		}
+		elseif( defined( 'WP_CLI' ) && WP_CLI )
+		{
+			$context = 'cli';
+		}
+		elseif( defined( 'DOING_AJAX' ) && DOING_AJAX )
+		{
+			$context = 'ajax';
+		}
+		else
+		{
+			$context = is_admin() ? 'admin' : 'frontend';
+		}
+
+		return array( 'multilang guard' => $state, 'reason' => $reason, 'plugin' => $plugin, 'context' => $context );
+	}
+
+	/**
+	* Installed version of the advanced plugin, or an empty string.
+	*/
+	private function map_summary_advanced_version()
+	{
+		if( defined( 'MAP_ADVANCED_VERSION' ) && is_string( MAP_ADVANCED_VERSION ) )
+		{
+			return MAP_ADVANCED_VERSION;
+		}
+
+		if( class_exists( 'MAP_Package_Installer' ) )
+		{
+			try
+			{
+				$installer = new MAP_Package_Installer();
+				$version = $installer->get_installed_advanced_version();
+
+				return is_string( $version ) ? $version : '';
+			}
+			catch( Exception $e )
+			{
+				return '';
+			}
+			catch( Error $e )
+			{
+				return '';
+			}
+		}
+
+		return '';
+	}
+
+	/**
+	 * Policy Assistant values a save does not clear or lower: location, audience, completion.
+	 *
+	 * @param array $before settings before the save
+	 * @param array $after settings about to be saved
+	 * @param mixed $posted the posted Policy Assistant fields
+	 * @return array
+	 */
+	private static function map_assistant_keep_saved( $before, $after, $posted )
+	{
+		if( !is_array( $after ) || !isset( $after['site_and_policy_settings'] ) || !is_array( $after['site_and_policy_settings'] ) )
+		{
+			return $after;
+		}
+
+		$old = ( is_array( $before ) && isset( $before['site_and_policy_settings'] ) && is_array( $before['site_and_policy_settings'] ) ) ? $before['site_and_policy_settings'] : array();
+		$sp  = $after['site_and_policy_settings'];
+
+		// a saved location or audience is changed, not removed
+		foreach( array( 'base_location', 'customer_location' ) as $key )
+		{
+			if( isset( $old[ $key ] ) && is_string( $old[ $key ] ) && '' !== trim( $old[ $key ] ) &&
+				( !isset( $sp[ $key ] ) || !is_string( $sp[ $key ] ) || '' === trim( $sp[ $key ] ) ) )
+			{
+				$sp[ $key ] = $old[ $key ];
+			}
+		}
+
+		if( is_array( $posted ) && array_key_exists( 'completion_percentage', $posted ) )
+		{
+			$percent = ( isset( $sp['completion_percentage'] ) && is_scalar( $sp['completion_percentage'] ) ) ? MyAgilePrivacy::intvalPhp8( $sp['completion_percentage'] ) : 0;
+			$percent = max( 0, min( 100, $percent ) );
+
+			if( isset( $old['completion_percentage'] ) && is_scalar( $old['completion_percentage'] ) )
+			{
+				$percent = max( $percent, min( 100, MyAgilePrivacy::intvalPhp8( $old['completion_percentage'] ) ) );
+			}
+
+			$sp['completion_percentage'] = $percent;
+		}
+
+		$after['site_and_policy_settings'] = $sp;
+
+		return $after;
+	}
+
+	/**
+	 * Step 4 mark of the Policy Assistant.
+	 *
+	 * @param array $settings settings about to be saved
+	 * @param mixed $step the posted step the save leaves
+	 * @return array
+	 */
+	private static function map_assistant_minors_mark( $settings, $step )
+	{
+		if( !is_array( $settings ) || !isset( $settings['site_and_policy_settings'] ) || !is_array( $settings['site_and_policy_settings'] ) ||
+			!is_string( $step ) || !preg_match( '/^[1-6]$/', $step ) )
+		{
+			return $settings;
+		}
+
+		if( !( isset( $settings['pa'] ) && MyAgilePrivacy::looseEqualsPhp8( $settings['pa'], 1 ) ) )
+		{
+			$settings['site_and_policy_settings']['site_features_minors_asked'] = false;
+		}
+		elseif( '4' === $step )
+		{
+			$settings['site_and_policy_settings']['site_features_minors_asked'] = true;
+		}
+
+		return $settings;
+	}
+
+	/**
+	 * Policy Assistant regulations and areas a save keeps as stored when they cannot produce their text.
+	 *
+	 * @param array $before settings before the save
+	 * @param array $after settings about to be saved
+	 * @return array
+	 */
+	private static function map_assistant_keep_paid( $before, $after )
+	{
+		if( !is_array( $before ) || !is_array( $after ) || !isset( $after['site_and_policy_settings'] ) || !is_array( $after['site_and_policy_settings'] ) ||
+			( isset( $before['pa'] ) && is_scalar( $before['pa'] ) && MyAgilePrivacy::looseEqualsPhp8( $before['pa'], 1 ) ) )
+		{
+			return $after;
+		}
+
+		$old  = ( isset( $before['site_and_policy_settings'] ) && is_array( $before['site_and_policy_settings'] ) ) ? $before['site_and_policy_settings'] : array();
+		$sp   = $after['site_and_policy_settings'];
+		$seat = ( isset( $sp['base_location'] ) && is_scalar( $sp['base_location'] ) ) ? (string) $sp['base_location'] : '';
+
+		foreach( MyAgilePrivacyRegulationHelper::getPaidAssistantKeys( $seat ) as $key )
+		{
+			if( array_key_exists( $key, $old ) )
+			{
+				$sp[ $key ] = $old[ $key ];
+			}
+			else
+			{
+				unset( $sp[ $key ] );
+			}
+		}
+
+		$after['site_and_policy_settings'] = $sp;
+
+		return $after;
+	}
+
+	/**
+	 * Opens the group of a suspended regulation badge, its label and its information button.
+	 */
+	public static function map_print_suspended_open()
+	{
+		echo '<span class="map-reg-suspended">';
+	}
+
+	/**
+	 * Prints the label and the information button of a suspended regulation, then closes the group.
+	 */
+	public static function map_print_suspended_close()
+	{
+		$text = __( 'Your license does not allow this regulation to be reactivated. It stays saved and becomes active again on its own when you renew or reactivate your license.', 'MAP_txt' );
+
+		echo '<span class="map-reg-suspended-mark">';
+		echo '<span class="badge rounded-pill map-badge-suspended ms-1">' . esc_html( _x( 'suspended', 'regulation status', 'MAP_txt' ) ) . '</span>';
+		echo '<button type="button" class="btn btn-link py-0 px-1 ms-1 text-muted lh-1" data-bs-toggle="tooltip" data-bs-placement="top" title="' . esc_attr( $text ) . '"><i class="fa-solid fa-circle-info" aria-hidden="true"></i></button>';
+		echo '</span></span>';
+	}
+
+	/**
+	 * The company email is required: once set it can be changed, not removed.
+	 *
+	 * @param array $before settings before the save
+	 * @param array $after settings about to be saved
+	 * @return array
+	 */
+	private static function map_keep_identity_email( $before, $after )
+	{
+		if( isset( $before['site_and_policy_settings']['identity_email'] ) &&
+			is_string( $before['site_and_policy_settings']['identity_email'] ) &&
+			'' !== $before['site_and_policy_settings']['identity_email'] &&
+			is_array( $after ) && isset( $after['site_and_policy_settings'] ) &&
+			is_array( $after['site_and_policy_settings'] ) &&
+			( !isset( $after['site_and_policy_settings']['identity_email'] ) ||
+				!is_string( $after['site_and_policy_settings']['identity_email'] ) ||
+				'' === trim( $after['site_and_policy_settings']['identity_email'] ) ) )
+		{
+			$after['site_and_policy_settings']['identity_email'] = $before['site_and_policy_settings']['identity_email'];
+		}
+
+		return $after;
+	}
+
+	/**
+	 * A ticked age band wins over the box stating none is known.
+	 *
+	 * @param array $settings settings about to be saved
+	 * @return array
+	 */
+	private static function map_us_child_bands_rule( $settings )
+	{
+		if( !is_array( $settings ) || !isset( $settings['site_and_policy_settings'] ) || !is_array( $settings['site_and_policy_settings'] ) )
+		{
+			return $settings;
+		}
+
+		$sp = $settings['site_and_policy_settings'];
+
+		if( isset( $sp['site_features_us_child_not_known'] ) && true === $sp['site_features_us_child_not_known'] )
+		{
+			foreach( array( 'u13', '13_15', '16_17' ) as $band )
+			{
+				if( isset( $sp[ 'site_features_us_child_' . $band ] ) && true === $sp[ 'site_features_us_child_' . $band ] )
+				{
+					$sp['site_features_us_child_not_known'] = false;
+				}
+			}
+		}
+
+		$settings['site_and_policy_settings'] = $sp;
+
+		return $settings;
+	}
+
+	/**
+	 * Rules of a settings save that an import applies too.
+	 *
+	 * @param array $before settings before the import
+	 * @param array $after settings about to be stored
+	 * @return array
+	 */
+	public static function map_import_save_rules( $before, $after )
+	{
+		$after = self::map_assistant_keep_saved( $before, $after, null );
+		$after = self::map_assistant_keep_paid( $before, $after );
+		$after = self::map_keep_identity_email( $before, $after );
+		$after = self::map_cpa_keep_identity_name( $before, $after );
+
+		return self::map_us_child_bands_rule( $after );
+	}
+
+	/**
+	 * Absolute time limit of a local cache refresh.
+	 */
+	private function map_local_cache_deadline()
+	{
+		$limit = 120;
+		$max = @ini_get( 'max_execution_time' );
+		$max = is_scalar( $max ) ? MyAgilePrivacy::intvalPhp8( $max ) : 0;
+
+		if( $max > 0 )
+		{
+			$limit = (int) max( 1, min( 120, floor( $max / 3 ) ) );
+		}
+
+		return time() + $limit;
+	}
+
+	/**
+	 * Whether the local cache is kept on this site.
+	 */
+	private static function map_local_cache_gate( $rconfig, $settings )
+	{
+		if( defined( 'MAP_DEV_MODE' ) && MAP_DEV_MODE )
+		{
+			return false;
+		}
+
+		if( !is_array( $settings ) || !isset( $settings['pa'] ) || !is_scalar( $settings['pa'] ) ||
+			!MyAgilePrivacy::looseEqualsPhp8( $settings['pa'], 1 ) )
+		{
+			return false;
+		}
+
+		return !( is_array( $rconfig ) && isset( $rconfig['forbid_local_js_caching'] ) &&
+			is_scalar( $rconfig['forbid_local_js_caching'] ) && MyAgilePrivacy::looseEqualsPhp8( $rconfig['forbid_local_js_caching'], 1 ) );
+	}
+
+	/**
+	 * Whether the advertising module files are kept locally.
+	 */
+	private static function map_cache_iab_on( $rconfig, $settings )
+	{
+		return ( is_array( $rconfig ) && isset( $rconfig['allow_iab'] ) && is_scalar( $rconfig['allow_iab'] ) &&
+			MyAgilePrivacy::looseEqualsPhp8( $rconfig['allow_iab'], 1 ) &&
+			is_array( $settings ) && !empty( $settings['enable_iab_tcf'] ) );
+	}
+
+	/**
+	 * Whether the external loader is kept locally.
+	 */
+	private static function map_cache_ext_on( $rconfig )
+	{
+		return ( is_array( $rconfig ) && isset( $rconfig['manifest_added_files'] ) && is_array( $rconfig['manifest_added_files'] ) &&
+			isset( $rconfig['manifest_added_files']['map_loader.js'] ) && is_array( $rconfig['manifest_added_files']['map_loader.js'] ) );
+	}
+
+	/**
+	 * Release number of an artifact for this plugin version, or an empty string.
+	 */
+	private static function map_cache_pin( $artifact )
+	{
+		return MyAgilePrivacy::release_pin( $artifact );
+	}
+
+	/**
+	 * Printable release number of an artifact.
+	 */
+	private static function map_cache_pin_label( $artifact )
+	{
+		$pin = self::map_cache_pin( $artifact );
+
+		return ( '' !== $pin ) ? $pin : 'x';
+	}
+
+	/**
+	 * Source and fingerprint the local cache follows for the given data.
+	 */
+	private static function map_cache_source_for( $rconfig, $settings )
+	{
+		$ext = self::map_cache_ext_on( $rconfig );
+		$stored = MyAgilePrivacy::get_option( MAP_SITE_MANIFEST, null );
+
+		if( MyAgilePrivacy::site_manifest_usable( $stored ) )
+		{
+			$manifest = MyAgilePrivacy::parse_site_manifest( $stored );
+			$fp = $manifest['fp'];
+
+			if( $ext && !isset( $manifest['files']['map_loader.js'] ) )
+			{
+				$fp .= '|' . self::map_cache_pin_label( 'map-loader' ) . '|ext=1';
+			}
+
+			return array( 'source' => 'site', 'fp' => $fp, 'manifest' => $manifest );
+		}
+
+		$fp = self::map_cache_pin_label( 'cookie-shield' ) . '|' . self::map_cache_pin_label( 'iab' ) .
+			'|iab=' . ( self::map_cache_iab_on( $rconfig, $settings ) ? '1' : '0' ) .
+			'|' . self::map_cache_pin_label( 'map-loader' ) . '|ext=' . ( $ext ? '1' : '0' );
+
+		return array( 'source' => 'pin', 'fp' => $fp, 'manifest' => null );
+	}
+
+	/**
+	 * Raises or clears the pending local cache refresh; a null state only raises it.
+	 */
+	private static function map_site_manifest_mark( $finished )
+	{
+		$rconfig = MyAgilePrivacy::get_rconfig();
+		$settings = MyAgilePrivacy::get_settings();
+		$stored = MyAgilePrivacy::get_option( MAP_SITE_MANIFEST_PENDING, null );
+		$current = is_string( $stored ) ? $stored : '';
+		$want = '';
+
+		if( self::map_local_cache_gate( $rconfig, $settings ) )
+		{
+			$now = self::map_cache_source_for( $rconfig, $settings );
+			$assoc = MyAgilePrivacy::get_option( MAP_MANIFEST_ASSOC, null );
+			$applied = ( is_array( $assoc ) && isset( $assoc['source'], $assoc['fp'] ) &&
+				$assoc['source'] === $now['source'] && $assoc['fp'] === $now['fp'] );
+
+			if( false === $finished || !$applied )
+			{
+				$want = $now['fp'];
+			}
+			elseif( null === $finished )
+			{
+				return;
+			}
+		}
+
+		// the row is kept even when empty, so that pages read it from the autoloaded options
+		if( $want !== $current || !is_string( $stored ) )
+		{
+			MyAgilePrivacy::update_option( MAP_SITE_MANIFEST_PENDING, $want );
+		}
+	}
+
+	/**
+	 * Runs a pending local cache refresh, without a call to the server.
+	 */
+	private function map_consume_site_manifest_pending()
+	{
+		$pending = MyAgilePrivacy::get_option( MAP_SITE_MANIFEST_PENDING, '' );
+
+		if( !is_string( $pending ) || '' === $pending )
+		{
+			return null;
+		}
+
+		if( MyAgilePrivacy::get_option( MAP_PLUGIN_DO_SYNC_NOW, 0 ) || get_transient( 'map_sync_pause' ) || get_transient( 'map_download_brake' ) ||
+			get_transient( 'map_site_manifest_retry' ) )
+		{
+			return null;
+		}
+
+		if( !$this->take_sync_lock() )
+		{
+			return null;
+		}
+
+		MyAgilePrivacy::drop_option_cache( MAP_SITE_MANIFEST_PENDING );
+		MyAgilePrivacy::drop_option_cache( MAP_PLUGIN_RCONFIG );
+		MyAgilePrivacy::drop_option_cache( MAP_PLUGIN_SETTINGS_FIELD );
+
+		$pending = MyAgilePrivacy::get_option( MAP_SITE_MANIFEST_PENDING, '' );
+
+		if( !is_string( $pending ) || '' === $pending )
+		{
+			$this->release_sync_lock();
+			return null;
+		}
+
+		try
+		{
+			$rconfig = MyAgilePrivacy::get_rconfig();
+			$the_settings = MyAgilePrivacy::get_settings();
+
+			if( self::map_local_cache_gate( $rconfig, $the_settings ) )
+			{
+				set_transient( 'map_site_manifest_retry', 1, 15 * MINUTE_IN_SECONDS );
+
+				$result = $this->map_refresh_local_cache( $rconfig, $the_settings, $this->map_local_cache_deadline() );
+
+				MyAgilePrivacy::refresh_iab_vendor_count( $rconfig, $the_settings );
+
+				self::map_site_manifest_mark( $result['finished'] );
+			}
+			else
+			{
+				MyAgilePrivacy::update_option( MAP_SITE_MANIFEST_PENDING, '' );
+			}
+		}
+		catch( Exception $e )
+		{
+			self::map_pending_refresh_failed( $e );
+		}
+		catch( Error $e )
+		{
+			self::map_pending_refresh_failed( $e );
+		}
+
+		$this->release_sync_lock();
+
+		return null;
+	}
+
+	/**
+	 * Leaves the state consistent after a failed pending refresh.
+	 */
+	private static function map_pending_refresh_failed( $e )
+	{
+		MyAgilePrivacy::update_option( MAP_SITE_MANIFEST_PENDING, '' );
+
+		set_transient( 'map_sync_pause', 1, HOUR_IN_SECONDS );
+
+		if( defined( 'MAP_DEBUGGER' ) && MAP_DEBUGGER ) MyAgilePrivacy::write_log( 'cache refresh error: ' . get_class( $e ) . ': ' . $e->getMessage() . ' @ ' . $e->getFile() . ':' . $e->getLine() );
+	}
+
+	/**
+	 * Refreshes the local copies of the scripts: array( 'finished' => bool, 'source' => string, 'fp' => string ).
+	 */
+	private function map_refresh_local_cache( $rconfig, $the_settings, $deadline )
+	{
+		if( defined( 'MAP_DEV_MODE' ) && MAP_DEV_MODE )
+		{
+			$this->map_refresh_dev_cache( $rconfig, $the_settings );
+
+			return array( 'finished' => true, 'source' => '', 'fp' => '' );
+		}
+
+		$directory = MyAgilePrivacy::get_base_directory_for_cache();
+
+		self::map_drop_stale_tmp_files( $directory );
+
+		$now = self::map_cache_source_for( $rconfig, $the_settings );
+		$prev = MyAgilePrivacy::get_option( MAP_MANIFEST_ASSOC, null );
+
+		$run = array(
+			'base'    => 'https://localcdn.myagileprivacy.com/',
+			'dir'     => is_string( $directory ) ? $directory : '',
+			'hash'    => function_exists( 'hash_file' ),
+			'staging' => self::map_cache_staging_ok( $directory ),
+			'prev'    => ( is_array( $prev ) && isset( $prev['files'] ) && is_array( $prev['files'] ) ) ? $prev['files'] : array(),
+			'public'  => null,
+			'rconfig' => $rconfig,
+			'reject'  => self::map_artifact_reject_get(),
+			'changed' => false,
+			'src'     => array(),
+			'why'     => array(),
+		);
+
+		if( !$run['hash'] )
+		{
+			$run['why'][] = 'no_hash_file';
+		}
+
+		$jobs = self::map_cache_jobs( $now, $rconfig, $the_settings, $run );
+		$files = array();
+		$done = array();
+		$finished = true;
+		$index = 0;
+
+		foreach( $jobs as $job )
+		{
+			if( $index > 0 && time() >= $deadline )
+			{
+				$finished = false;
+				break;
+			}
+
+			$index++;
+
+			$entries = $this->map_cache_run_job( $job, $run );
+			$done[ $job['a'] ] = true;
+
+			foreach( $entries as $name => $entry )
+			{
+				$files[ $name ] = $entry;
+			}
+		}
+
+		// what was not reached keeps what it had
+		if( !$finished )
+		{
+			foreach( $run['prev'] as $name => $entry )
+			{
+				$artifact = self::map_cache_entry_artifact( $name );
+
+				if( !isset( $done[ $artifact ] ) && isset( $jobs[ $artifact ] ) && !isset( $files[ $name ] ) && is_array( $entry ) )
+				{
+					$files[ $name ] = $entry;
+				}
+			}
+		}
+
+		$public = is_array( $run['public'] ) ? $run['public'] : null;
+		$version_file = ( null !== $public && isset( $public['manifest_version_file'] ) && is_scalar( $public['manifest_version_file'] ) ) ? $public['manifest_version_file'] :
+			( ( is_array( $prev ) && isset( $prev['manifest_version_file'] ) && is_scalar( $prev['manifest_version_file'] ) ) ? $prev['manifest_version_file'] : null );
+
+		$source = $now['source'];
+		$fp = $now['fp'];
+
+		if( !$finished )
+		{
+			$source = ( is_array( $prev ) && isset( $prev['source'] ) && is_string( $prev['source'] ) ) ? $prev['source'] : '';
+			$fp = ( is_array( $prev ) && isset( $prev['fp'] ) && is_string( $prev['fp'] ) ) ? $prev['fp'] : '';
+		}
+
+		MyAgilePrivacy::update_option( MAP_MANIFEST_ASSOC, array(
+			'manifest_version_file' => $version_file,
+			'files'                 => $files,
+			'source'                => $source,
+			'fp'                    => $fp,
+		) );
+
+		self::map_site_manifest_note( array( 'src' => $run['src'], 'cwhy' => implode( ',', array_unique( $run['why'] ) ) ) );
+
+		if( $run['changed'] )
+		{
+			MyAgilePrivacy::flush_json_cache();
+		}
+
+		// whatever kept it out, a missing main script must not bring the sync back on every page
+		if( !MyAgilePrivacy::cached_file_exists( 'cookie-shield.js' ) && !get_transient( 'map_download_brake' ) )
+		{
+			set_transient( 'map_download_brake', 1, 12 * HOUR_IN_SECONDS );
+		}
+
+		return array( 'finished' => $finished, 'source' => $now['source'], 'fp' => $now['fp'] );
+	}
+
+	/**
+	 * Artifact a cached file belongs to.
+	 */
+	private static function map_cache_entry_artifact( $name )
+	{
+		$artifact = MyAgilePrivacy::site_manifest_name_artifact( $name );
+
+		return ( '' !== $artifact ) ? $artifact : 'extra';
+	}
+
+	/**
+	 * Work list of a refresh, keyed by artifact.
+	 */
+	private static function map_cache_jobs( $now, $rconfig, $settings, $run )
+	{
+		$iab = self::map_cache_iab_on( $rconfig, $settings );
+		$ext = self::map_cache_ext_on( $rconfig );
+		$jobs = array();
+
+		if( 'site' === $now['source'] )
+		{
+			$groups = array();
+
+			foreach( $now['manifest']['files'] as $name => $entry )
+			{
+				$artifact = $entry['a'];
+
+				if( !$iab && ( 'iab' === $artifact || 'iab-data' === $artifact ) )
+				{
+					continue;
+				}
+
+				if( !isset( $groups[ $artifact ] ) )
+				{
+					$groups[ $artifact ] = array( 'version' => $entry['version'], 'list' => array() );
+				}
+
+				$groups[ $artifact ]['list'][ $name ] = array(
+					'url' => $run['base'] . $entry['path'],
+					'sha' => isset( $entry['sha256'] ) ? $entry['sha256'] : null,
+					'v'   => $entry['version'],
+				);
+			}
+
+			foreach( array( 'cookie-shield', 'iab', 'map-loader' ) as $artifact )
+			{
+				if( isset( $groups[ $artifact ] ) )
+				{
+					$jobs[ $artifact ] = array( 'a' => $artifact, 'type' => 'site', 'version' => $groups[ $artifact ]['version'], 'list' => $groups[ $artifact ]['list'] );
+				}
+			}
+
+			if( $ext && !isset( $jobs['map-loader'] ) )
+			{
+				$jobs['map-loader'] = array( 'a' => 'map-loader', 'type' => 'pin', 'version' => self::map_cache_pin( 'map-loader' ) );
+			}
+
+			if( isset( $groups['iab-data'] ) )
+			{
+				$jobs['iab-data'] = array( 'a' => 'iab-data', 'type' => 'data', 'list' => $groups['iab-data']['list'] );
+			}
+		}
+		else
+		{
+			$jobs['cookie-shield'] = array( 'a' => 'cookie-shield', 'type' => 'pin', 'version' => self::map_cache_pin( 'cookie-shield' ) );
+
+			if( $iab )
+			{
+				$jobs['iab'] = array( 'a' => 'iab', 'type' => 'pin', 'version' => self::map_cache_pin( 'iab' ) );
+			}
+
+			if( $ext )
+			{
+				$jobs['map-loader'] = array( 'a' => 'map-loader', 'type' => 'pin', 'version' => self::map_cache_pin( 'map-loader' ) );
+			}
+
+			if( $iab )
+			{
+				$jobs['iab-data'] = array( 'a' => 'iab-data', 'type' => 'public-data' );
+			}
+		}
+
+		if( count( self::map_cache_extra_list( $rconfig ) ) > 0 )
+		{
+			$jobs['extra'] = array( 'a' => 'extra', 'type' => 'extra' );
+		}
+
+		return $jobs;
+	}
+
+	/**
+	 * Runs one artifact of a refresh and returns its entries for the stored association.
+	 */
+	private function map_cache_run_job( $job, &$run )
+	{
+		$artifact = $job['a'];
+
+		if( 'site' === $job['type'] )
+		{
+			$run['src'][ $artifact ] = 'site';
+
+			return self::map_cache_apply_code( $artifact, $job['version'], $job['list'], true, $run );
+		}
+
+		if( 'pin' === $job['type'] )
+		{
+			return self::map_cache_run_pin( $artifact, $job['version'], $run );
+		}
+
+		if( 'data' === $job['type'] )
+		{
+			return self::map_cache_apply_data( $job['list'], $run );
+		}
+
+		if( 'public-data' === $job['type'] )
+		{
+			$public = self::map_cache_public_manifest( $run );
+
+			if( null === $public )
+			{
+				return self::map_cache_keep_entries( 'iab-data', null, $run );
+			}
+
+			$list = array();
+
+			foreach( $public['files'] as $key => $details )
+			{
+				$name = is_string( $key ) ? basename( $key ) : '';
+
+				if( 'iab-data' === MyAgilePrivacy::site_manifest_name_artifact( $name ) && 'MyAgilePrivacyIabTCF/' . $name === $key &&
+					is_array( $details ) && isset( $details['version'] ) && MyAgilePrivacy::is_plain_version( $details['version'] ) )
+				{
+					$list[ $name ] = array( 'url' => $run['base'] . $key, 'sha' => null, 'v' => $details['version'] );
+				}
+			}
+
+			return self::map_cache_apply_data( $list, $run );
+		}
+
+		return self::map_cache_apply_extra( $run );
+	}
+
+	/**
+	 * Refreshes one artifact from its release folder.
+	 */
+	private static function map_cache_run_pin( $artifact, $pin, &$run )
+	{
+		$code = 404;
+		$files = array();
+
+		if( '' === $pin )
+		{
+			$run['why'][] = $artifact . ':pin_invalid';
+		}
+		elseif( isset( $run['reject'][ $artifact ] ) && $run['reject'][ $artifact ]['v'] === $pin )
+		{
+			$run['src'][ $artifact ] = 'kept';
+			$run['why'][] = $artifact . ':held';
+
+			return self::map_cache_keep_entries( $artifact, $pin, $run );
+		}
+		else
+		{
+			$fetched = MyAgilePrivacy::fetch_release_files( $artifact, $pin );
+			$code = $fetched['code'];
+			$files = $fetched['files'];
+		}
+
+		if( 200 === $code && !empty( $files ) )
+		{
+			$run['src'][ $artifact ] = 'pin';
+			$list = array();
+
+			foreach( $files as $name => $sha256 )
+			{
+				$list[ $name ] = array( 'url' => $run['base'] . 'releases/' . $artifact . '/' . $pin . '/' . $name, 'sha' => $sha256, 'v' => $pin );
+			}
+
+			return self::map_cache_apply_code( $artifact, $pin, $list, true, $run );
+		}
+
+		if( 200 === $code )
+		{
+			$run['src'][ $artifact ] = 'kept';
+			$run['why'][] = $artifact . ':rejected';
+			self::map_artifact_reject_set( $artifact, $pin, $run );
+
+			return self::map_cache_keep_entries( $artifact, $pin, $run );
+		}
+
+		if( 404 !== $code )
+		{
+			$run['src'][ $artifact ] = 'kept';
+			$run['why'][] = $artifact . ( 0 === $code ? ':unreachable' : ':pin_unavailable' );
+
+			return self::map_cache_keep_entries( $artifact, $pin, $run );
+		}
+
+		$root = self::map_cache_root_files( $artifact, $run );
+		$min = MyAgilePrivacy::site_manifest_min_version( $artifact );
+
+		if( empty( $root['list'] ) || '' === $min || version_compare( $root['version'], $min, '<' ) )
+		{
+			$run['src'][ $artifact ] = 'kept';
+			$run['why'][] = $artifact . ':root_below';
+
+			return self::map_cache_keep_entries( $artifact, ( '' !== $pin ) ? $pin : null, $run );
+		}
+
+		$run['src'][ $artifact ] = 'root';
+
+		return self::map_cache_apply_code( $artifact, $root['version'], $root['list'], false, $run );
+	}
+
+	/**
+	 * Files of an artifact at the CDN root: array( 'version' => string, 'list' => array ).
+	 */
+	private static function map_cache_root_files( $artifact, &$run )
+	{
+		$out = array( 'version' => '', 'list' => array() );
+
+		if( 'map-loader' === $artifact )
+		{
+			$rconfig = $run['rconfig'];
+			$details = self::map_cache_ext_on( $rconfig ) ? $rconfig['manifest_added_files']['map_loader.js'] : null;
+
+			if( is_array( $details ) && isset( $details['version'] ) && MyAgilePrivacy::is_plain_version( $details['version'] ) )
+			{
+				$out['version'] = $details['version'];
+				$out['list']['map_loader.js'] = array( 'url' => $run['base'] . 'map_loader.js', 'sha' => null, 'v' => $details['version'] );
+			}
+
+			return $out;
+		}
+
+		$public = self::map_cache_public_manifest( $run );
+
+		if( null === $public )
+		{
+			return $out;
+		}
+
+		$main = ( 'cookie-shield' === $artifact ) ? 'cookie-shield.js' : 'MyAgilePrivacyIabTCF/MyAgilePrivacyIabTCF.js';
+
+		foreach( $public['files'] as $key => $details )
+		{
+			if( !is_string( $key ) || !is_array( $details ) || !isset( $details['version'] ) || !MyAgilePrivacy::is_plain_version( $details['version'] ) )
+			{
+				continue;
+			}
+
+			$name = basename( $key );
+			$expected_key = ( 'cookie-shield' === $artifact ) ? $name : 'MyAgilePrivacyIabTCF/' . $name;
+
+			if( MyAgilePrivacy::site_manifest_name_artifact( $name ) !== $artifact || $expected_key !== $key )
+			{
+				continue;
+			}
+
+			$out['list'][ $name ] = array( 'url' => $run['base'] . $key, 'sha' => null, 'v' => $details['version'] );
+
+			if( $key === $main )
+			{
+				$out['version'] = $details['version'];
+			}
+		}
+
+		if( '' === $out['version'] )
+		{
+			$out['list'] = array();
+		}
+
+		return $out;
+	}
+
+	/**
+	 * Public manifest of the CDN root, read once per refresh, or null.
+	 */
+	private static function map_cache_public_manifest( &$run )
+	{
+		if( null !== $run['public'] )
+		{
+			return is_array( $run['public'] ) ? $run['public'] : null;
+		}
+
+		$run['public'] = false;
+
+		if( '' === $run['dir'] )
+		{
+			return null;
+		}
+
+		MyAgilePrivacy::download_remote_file( $run['base'] . 'version_manifest.json', 'version_manifest.json', null, null, null, true );
+
+		$content = @file_get_contents( $run['dir'] . 'version_manifest.json' );
+		$manifest = is_string( $content ) ? json_decode( $content, true ) : null;
+
+		if( is_array( $manifest ) && isset( $manifest['files'] ) && is_array( $manifest['files'] ) )
+		{
+			$run['public'] = $manifest;
+
+			return $manifest;
+		}
+
+		return null;
+	}
+
+	/**
+	 * Entry of the stored association for a cached file.
+	 */
+	private static function map_cache_entry( $name, $artifact, $version, $local_version )
+	{
+		$iab = ( 'iab' === $artifact || 'iab-data' === $artifact );
+
+		$entry = array(
+			'filename'       => $name,
+			'version'        => $version,
+			'iab'            => $iab,
+			'remote_details' => array( 'version' => $version, 'iab' => $iab ),
+		);
+
+		if( MyAgilePrivacy::is_plain_version( $local_version ) )
+		{
+			$entry['local_version'] = $local_version;
+		}
+
+		return $entry;
+	}
+
+	/**
+	 * Version of the bytes on disk recorded by the previous refresh, or null.
+	 */
+	private static function map_cache_prev_local_version( $name, $run )
+	{
+		if( isset( $run['prev'][ $name ] ) && is_array( $run['prev'][ $name ] ) && isset( $run['prev'][ $name ]['local_version'] ) &&
+			MyAgilePrivacy::is_plain_version( $run['prev'][ $name ]['local_version'] ) )
+		{
+			return $run['prev'][ $name ]['local_version'];
+		}
+
+		return null;
+	}
+
+	/**
+	 * Previous entries of an artifact, with the wanted version when one is given.
+	 */
+	private static function map_cache_keep_entries( $artifact, $version, $run )
+	{
+		$out = array();
+
+		foreach( $run['prev'] as $name => $entry )
+		{
+			if( !is_string( $name ) || !is_array( $entry ) || self::map_cache_entry_artifact( $name ) !== $artifact )
+			{
+				continue;
+			}
+
+			$wanted = ( null !== $version ) ? $version :
+				( ( isset( $entry['version'] ) && is_string( $entry['version'] ) ) ? $entry['version'] : '' );
+
+			$out[ $name ] = self::map_cache_entry( $name, $artifact, $wanted, self::map_cache_prev_local_version( $name, $run ) );
+		}
+
+		return $out;
+	}
+
+	/**
+	 * Updates a whole code artifact through staging files, or leaves it as it was.
+	 */
+	private static function map_cache_apply_code( $artifact, $version, $list, $hashed, &$run )
+	{
+		$dir = $run['dir'];
+		$verify = ( $hashed && $run['hash'] );
+
+		if( '' === $dir || empty( $list ) )
+		{
+			$run['src'][ $artifact ] = 'kept';
+
+			return self::map_cache_keep_entries( $artifact, $version, $run );
+		}
+
+		if( $hashed && isset( $run['reject'][ $artifact ] ) && $run['reject'][ $artifact ]['v'] === $version )
+		{
+			$run['src'][ $artifact ] = 'kept';
+			$run['why'][] = $artifact . ':held';
+
+			return self::map_cache_keep_entries( $artifact, $version, $run );
+		}
+
+		$pending = array();
+
+		foreach( $list as $name => $item )
+		{
+			$path = $dir . $name;
+
+			if( $verify )
+			{
+				$same = ( is_file( $path ) && $item['sha'] === @hash_file( 'sha256', $path ) );
+			}
+			else
+			{
+				$same = ( is_file( $path ) && $version === self::map_cache_prev_local_version( $name, $run ) );
+			}
+
+			if( !$same )
+			{
+				$pending[ $name ] = $item;
+			}
+		}
+
+		$entries = array();
+
+		foreach( $list as $name => $item )
+		{
+			$entries[ $name ] = self::map_cache_entry( $name, $artifact, $version, $version );
+		}
+
+		if( empty( $pending ) )
+		{
+			return $entries;
+		}
+
+		$staged = array();
+		$failed = false;
+
+		foreach( $pending as $name => $item )
+		{
+			$sha = $verify ? $item['sha'] : null;
+
+			if( $run['staging'] )
+			{
+				$suffix = $verify ? substr( $sha, 0, 32 ) : MyAgilePrivacy::download_tmp_suffix();
+
+				if( !MyAgilePrivacy::download_remote_file( $item['url'], $name, $item['v'], null, $sha, true, $suffix ) )
+				{
+					$failed = true;
+					break;
+				}
+
+				$staged[ $name ] = MyAgilePrivacy::local_cache_tmp_path( $name, $suffix );
+			}
+			else
+			{
+				// a folder that takes no new file is written file by file
+				if( !MyAgilePrivacy::download_remote_file( $item['url'], $name, $item['v'], null, $sha, true ) )
+				{
+					$failed = true;
+					break;
+				}
+
+				$run['changed'] = true;
+			}
+		}
+
+		if( !$failed && !empty( $staged ) )
+		{
+			uksort( $staged, array( 'MyAgilePrivacyAdmin', 'map_cache_rename_order' ) );
+
+			foreach( $staged as $name => $path )
+			{
+				if( ( $verify && $pending[ $name ]['sha'] !== @hash_file( 'sha256', $path ) ) ||
+					!MyAgilePrivacy::move_staged_file( $path, $dir . $name ) )
+				{
+					$run['src'][ $artifact ] = 'kept';
+					$run['why'][] = $artifact . ':rename';
+					self::map_cache_drop_files( $staged );
+
+					return self::map_cache_keep_entries( $artifact, $version, $run );
+				}
+
+				unset( $staged[ $name ] );
+				$run['changed'] = true;
+			}
+		}
+
+		if( $failed )
+		{
+			self::map_cache_drop_files( $staged );
+			$run['src'][ $artifact ] = 'kept';
+
+			if( MyAgilePrivacy::cdn_was_unreachable() )
+			{
+				$run['why'][] = $artifact . ':unreachable';
+			}
+			elseif( $hashed )
+			{
+				$run['why'][] = $artifact . ':rejected';
+				self::map_artifact_reject_set( $artifact, $version, $run );
+			}
+			else
+			{
+				$run['why'][] = $artifact . ':root_failed';
+			}
+
+			return self::map_cache_keep_entries( $artifact, $version, $run );
+		}
+
+		return $entries;
+	}
+
+	/**
+	 * Data files first, scripts last.
+	 */
+	public static function map_cache_rename_order( $a, $b )
+	{
+		$a_js = ( '.js' === substr( $a, -3 ) ) ? 1 : 0;
+		$b_js = ( '.js' === substr( $b, -3 ) ) ? 1 : 0;
+
+		if( $a_js !== $b_js )
+		{
+			return $a_js - $b_js;
+		}
+
+		return strcmp( $a, $b );
+	}
+
+	/**
+	 * Removes the given files when present.
+	 */
+	private static function map_cache_drop_files( $paths )
+	{
+		foreach( $paths as $path )
+		{
+			if( is_string( $path ) && '' !== $path && file_exists( $path ) )
+			{
+				wp_delete_file( $path );
+			}
+		}
+	}
+
+	/**
+	 * Data files, refreshed by age.
+	 */
+	private static function map_cache_apply_data( $list, &$run )
+	{
+		$entries = array();
+
+		foreach( $list as $name => $item )
+		{
+			$ok = MyAgilePrivacy::download_remote_file( $item['url'], $name, $item['v'] );
+			$entries[ $name ] = self::map_cache_entry( $name, 'iab-data', $item['v'], $ok ? $item['v'] : self::map_cache_prev_local_version( $name, $run ) );
+		}
+
+		return $entries;
+	}
+
+	/**
+	 * Further files listed by the configuration: local name => array( 'key' => listed path, 'details' => listed entry ).
+	 */
+	private static function map_cache_extra_list( $rconfig )
+	{
+		$list = array();
+
+		if( !is_array( $rconfig ) || !isset( $rconfig['manifest_added_files'] ) || !is_array( $rconfig['manifest_added_files'] ) )
+		{
+			return $list;
+		}
+
+		foreach( $rconfig['manifest_added_files'] as $key => $details )
+		{
+			if( !is_string( $key ) || !is_array( $details ) || !isset( $details['version'] ) || !is_string( $details['version'] ) )
+			{
+				continue;
+			}
+
+			$name = basename( $key );
+
+			if( '' === $name || MyAgilePrivacy::site_manifest_allowed_name( $name ) )
+			{
+				continue;
+			}
+
+			$list[ $name ] = array( 'key' => $key, 'details' => $details );
+		}
+
+		return $list;
+	}
+
+	/**
+	 * Further files listed by the configuration, refreshed by age.
+	 */
+	private static function map_cache_apply_extra( &$run )
+	{
+		$entries = array();
+
+		foreach( self::map_cache_extra_list( $run['rconfig'] ) as $name => $item )
+		{
+			$key = $item['key'];
+			$details = $item['details'];
+			$iab = ( isset( $details['iab'] ) && is_scalar( $details['iab'] ) ) ? $details['iab'] : null;
+			$ok = MyAgilePrivacy::download_remote_file( $run['base'] . $key, $name, $details['version'], null );
+
+			$entries[ $name ] = array(
+				'filename'       => $name,
+				'version'        => $details['version'],
+				'iab'            => $iab,
+				'remote_details' => array( 'version' => $details['version'], 'iab' => $iab ),
+			);
+
+			$local_version = $ok ? $details['version'] : self::map_cache_prev_local_version( $name, $run );
+
+			if( MyAgilePrivacy::is_plain_version( $local_version ) )
+			{
+				$entries[ $name ]['local_version'] = $local_version;
+			}
+		}
+
+		return $entries;
+	}
+
+	/**
+	 * Whether a staging file can be created in the cache folder.
+	 */
+	private static function map_cache_staging_ok( $directory )
+	{
+		if( !is_string( $directory ) || '' === $directory || !wp_mkdir_p( $directory ) )
+		{
+			return false;
+		}
+
+		$probe = MyAgilePrivacy::local_cache_tmp_path( 'probe.json', MyAgilePrivacy::download_tmp_suffix() );
+
+		if( '' === $probe || !function_exists( 'file_put_contents' ) || false === @file_put_contents( $probe, '' ) )
+		{
+			return false;
+		}
+
+		wp_delete_file( $probe );
+
+		return true;
+	}
+
+	/**
+	 * Removes staging files older than an hour.
+	 */
+	private static function map_drop_stale_tmp_files( $directory )
+	{
+		if( !is_string( $directory ) || '' === $directory || !is_dir( $directory ) || !function_exists( 'scandir' ) )
+		{
+			return;
+		}
+
+		$objects = @scandir( $directory );
+
+		if( !is_array( $objects ) )
+		{
+			return;
+		}
+
+		$limit = time() - HOUR_IN_SECONDS;
+
+		foreach( $objects as $object )
+		{
+			if( !is_string( $object ) || 1 !== preg_match( '/^[A-Za-z0-9][A-Za-z0-9._-]*\.[A-Za-z0-9]{1,32}\.tmp\z/', $object ) )
+			{
+				continue;
+			}
+
+			$path = $directory . $object;
+
+			if( is_file( $path ) && !is_link( $path ) && @filemtime( $path ) < $limit )
+			{
+				wp_delete_file( $path );
+			}
+		}
+	}
+
+	/**
+	 * Artifact versions recently refused.
+	 */
+	private static function map_artifact_reject_get()
+	{
+		$stored = get_transient( 'map_artifact_reject' );
+		$out = array();
+
+		if( !is_array( $stored ) )
+		{
+			return $out;
+		}
+
+		foreach( $stored as $artifact => $item )
+		{
+			if( is_string( $artifact ) && is_array( $item ) && isset( $item['v'], $item['t'] ) && is_string( $item['v'] ) && is_int( $item['t'] ) &&
+				abs( time() - $item['t'] ) < 12 * HOUR_IN_SECONDS )
+			{
+				$out[ $artifact ] = $item;
+			}
+		}
+
+		return $out;
+	}
+
+	/**
+	 * Records an artifact version refused for its content.
+	 */
+	private static function map_artifact_reject_set( $artifact, $version, &$run )
+	{
+		$run['reject'][ $artifact ] = array( 'v' => (string) $version, 't' => time() );
+
+		set_transient( 'map_artifact_reject', $run['reject'], 12 * HOUR_IN_SECONDS );
+	}
+
+	/**
+	 * Updates the stored site manifest state used by the summary.
+	 */
+	private static function map_site_manifest_note( $changes )
+	{
+		$state = MyAgilePrivacy::get_option( MAP_SITE_MANIFEST_STATE, array() );
+
+		if( !is_array( $state ) )
+		{
+			$state = array();
+		}
+
+		foreach( $changes as $key => $value )
+		{
+			$state[ $key ] = $value;
+		}
+
+		MyAgilePrivacy::update_option( MAP_SITE_MANIFEST_STATE, $state, false );
+	}
+
+	/**
+	 * Removes the stored site manifest, cached copies included.
+	 */
+	private static function map_drop_site_manifest()
+	{
+		delete_option( MAP_SITE_MANIFEST );
+
+		// for a row stored with autoload the core keeps the cached copy that the alternative read method returns
+		MyAgilePrivacy::drop_option_cache( MAP_SITE_MANIFEST );
+	}
+
+	/**
+	 * True for the answer that withdraws the site manifest.
+	 */
+	private static function map_is_site_manifest_withdrawal( $raw )
+	{
+		return ( is_array( $raw ) && isset( $raw['format'] ) && ( is_int( $raw['format'] ) || is_string( $raw['format'] ) ) &&
+			MyAgilePrivacy::looseEqualsPhp8( $raw['format'], MAP_SITE_MANIFEST_FORMAT ) &&
+			array_key_exists( 'withdrawn', $raw ) && true === $raw['withdrawn'] );
+	}
+
+	/**
+	 * Stores the site manifest of an answer; false when the answer has none or an invalid one.
+	 */
+	private static function map_store_site_manifest( $action_result )
+	{
+		if( !is_array( $action_result ) || !array_key_exists( 'site_manifest', $action_result ) )
+		{
+			return false;
+		}
+
+		$raw = $action_result['site_manifest'];
+		$settings = MyAgilePrivacy::get_settings();
+		$lic = MyAgilePrivacy::site_manifest_lic( ( is_array( $settings ) && isset( $settings['license_code'] ) ) ? $settings['license_code'] : null );
+		$state = array( 'rv' => MAP_PLUGIN_VERSION, 'rlic' => $lic, 'why' => '' );
+
+		if( self::map_is_site_manifest_withdrawal( $raw ) )
+		{
+			self::map_drop_site_manifest();
+
+			$state['rfp'] = 'withdrawn';
+			self::map_site_manifest_note( $state );
+
+			return true;
+		}
+
+		$manifest = MyAgilePrivacy::parse_site_manifest( $raw );
+
+		if( empty( $manifest ) )
+		{
+			if( defined( 'MAP_DEBUGGER' ) && MAP_DEBUGGER ) MyAgilePrivacy::write_log( 'site_manifest discarded' );
+
+			$state['rfp'] = ( is_array( $raw ) && isset( $raw['fp'] ) && MyAgilePrivacy::is_sha256_hex( $raw['fp'] ) ) ? $raw['fp'] : '';
+			$state['why'] = 'discarded';
+			self::map_site_manifest_note( $state );
+
+			return false;
+		}
+
+		$manifest['lic'] = $lic;
+
+		MyAgilePrivacy::update_option( MAP_SITE_MANIFEST, $manifest, false );
+
+		$state['rfp'] = $manifest['fp'];
+
+		if( $manifest['for'] !== MAP_PLUGIN_VERSION )
+		{
+			$state['why'] = 'for';
+		}
+
+		self::map_site_manifest_note( $state );
+
+		return true;
+	}
+
+	/**
+	 * Applies the full answer rule of the site manifest; true when it is the only reason.
+	 */
+	private static function map_site_manifest_bypass( &$bypass_cache_check, $the_settings )
+	{
+		if( !self::map_site_manifest_bypass_due( $the_settings ) )
+		{
+			return false;
+		}
+
+		$only_reason = !$bypass_cache_check;
+		$bypass_cache_check = true;
+
+		return $only_reason;
+	}
+
+	/**
+	 * Whether this sync asks for a full answer.
+	 */
+	private static function map_site_manifest_bypass_due( $the_settings )
+	{
+		if( !is_array( $the_settings ) || !isset( $the_settings['pa'] ) || !is_scalar( $the_settings['pa'] ) ||
+			!MyAgilePrivacy::looseEqualsPhp8( $the_settings['pa'], 1 ) )
+		{
+			return false;
+		}
+
+		$due = false;
+
+		if( MyAgilePrivacy::get_option( MAP_SITE_MANIFEST_BYPASS_FOR, '' ) !== MAP_PLUGIN_VERSION )
+		{
+			MyAgilePrivacy::update_option( MAP_SITE_MANIFEST_BYPASS_FOR, MAP_PLUGIN_VERSION, false );
+			$due = true;
+		}
+
+		if( !self::map_site_manifest_received( $the_settings ) )
+		{
+			$at = MyAgilePrivacy::get_option( MAP_SITE_MANIFEST_BYPASS_AT, 0 );
+			$at = is_scalar( $at ) ? MyAgilePrivacy::intvalPhp8( $at ) : 0;
+
+			if( $at <= 0 || abs( time() - $at ) >= 82800 )
+			{
+				MyAgilePrivacy::update_option( MAP_SITE_MANIFEST_BYPASS_AT, time(), false );
+				$due = true;
+			}
+		}
+
+		return $due;
+	}
+
+	/**
+	 * Whether a site manifest answer arrived for this version and license code.
+	 */
+	private static function map_site_manifest_received( $the_settings )
+	{
+		$state = MyAgilePrivacy::get_option( MAP_SITE_MANIFEST_STATE, array() );
+		$lic = MyAgilePrivacy::site_manifest_lic( ( is_array( $the_settings ) && isset( $the_settings['license_code'] ) ) ? $the_settings['license_code'] : null );
+
+		return ( is_array( $state ) && isset( $state['rv'], $state['rlic'] ) && $state['rv'] === MAP_PLUGIN_VERSION && $state['rlic'] === $lic );
+	}
+
+	/**
+	 * Site manifest state as a JSON string for the summary.
+	 */
+	private static function get_site_manifest_echo()
+	{
+		$echo = array( 'src' => array(), 'rfp' => '', 'sfp' => '', 'for' => '', 'pin' => '', 'why' => '' );
+
+		try
+		{
+			$state = MyAgilePrivacy::get_option( MAP_SITE_MANIFEST_STATE, array() );
+
+			if( is_array( $state ) )
+			{
+				if( self::map_site_manifest_received( MyAgilePrivacy::get_settings() ) && isset( $state['rfp'] ) &&
+					( 'withdrawn' === $state['rfp'] || MyAgilePrivacy::is_sha256_hex( $state['rfp'] ) ) )
+				{
+					$echo['rfp'] = $state['rfp'];
+				}
+
+				$why = array();
+
+				foreach( array( 'why', 'cwhy' ) as $why_key )
+				{
+					if( isset( $state[ $why_key ] ) && is_string( $state[ $why_key ] ) && '' !== $state[ $why_key ] &&
+						1 === preg_match( '/^[a-z0-9_:,.-]{1,400}\z/', $state[ $why_key ] ) )
+					{
+						$why[] = $state[ $why_key ];
+					}
+				}
+
+				$echo['why'] = implode( ',', $why );
+
+				if( isset( $state['src'] ) && is_array( $state['src'] ) )
+				{
+					foreach( array( 'cookie-shield', 'iab', 'map-loader' ) as $artifact )
+					{
+						if( isset( $state['src'][ $artifact ] ) && in_array( $state['src'][ $artifact ], array( 'site', 'pin', 'root', 'kept' ), true ) )
+						{
+							$echo['src'][ $artifact ] = $state['src'][ $artifact ];
+						}
+					}
+				}
+			}
+
+			$stored = MyAgilePrivacy::get_option( MAP_SITE_MANIFEST, null );
+
+			if( is_array( $stored ) && isset( $stored['files'] ) && is_array( $stored['files'] ) )
+			{
+				$echo['sfp'] = MyAgilePrivacy::site_manifest_fp( $stored['files'] );
+			}
+
+			if( is_array( $stored ) && isset( $stored['for'] ) && is_string( $stored['for'] ) &&
+				1 === preg_match( '/^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?\z/', $stored['for'] ) && strlen( $stored['for'] ) <= 64 )
+			{
+				$echo['for'] = $stored['for'];
+			}
+
+			$echo['pin'] = self::map_cache_pin_label( 'cookie-shield' ) . '|' . self::map_cache_pin_label( 'iab' ) . '|' . self::map_cache_pin_label( 'map-loader' );
+		}
+		catch( Exception $e )
+		{
+			$echo['why'] = 'error';
+		}
+		catch( Error $e )
+		{
+			$echo['why'] = 'error';
+		}
+
+		if( empty( $echo['src'] ) )
+		{
+			$echo['src'] = new stdClass();
+		}
+
+		$json = wp_json_encode( $echo );
+
+		return ( is_string( $json ) && strlen( $json ) <= 4096 ) ? $json : '{"src":{},"rfp":"","sfp":"","for":"","pin":"","why":"error"}';
+	}
+
+	/**
+	 * Stored association as the summary reports it.
+	 */
+	private static function map_summary_manifest_assoc( $assoc )
+	{
+		if( !is_array( $assoc ) )
+		{
+			return $assoc;
+		}
+
+		unset( $assoc['source'], $assoc['fp'] );
+
+		if( isset( $assoc['files'] ) && is_array( $assoc['files'] ) )
+		{
+			foreach( $assoc['files'] as $name => $entry )
+			{
+				if( is_array( $entry ) )
+				{
+					unset( $assoc['files'][ $name ]['local_version'] );
+				}
+			}
+		}
+
+		return $assoc;
+	}
+
+	/**
+	 * Local cache refresh of a development install, from the bundled manifest.
+	 */
+	private function map_refresh_dev_cache( $rconfig, $the_settings )
+	{
+		$cdn_basepath = 'https://localcdn.myagileprivacy.com/';
+		$manifest_filename = plugin_dir_path( MAP_PLUGIN_FILENAME ) . 'dev/version_manifest.json';
+		$manifest_content  = @file_get_contents( $manifest_filename );
+		$manifest          = ( $manifest_content !== false ) ? json_decode( $manifest_content, true ) : null;
+
+		if( !( $manifest && isset( $manifest['manifest_version_file'] ) && isset( $manifest['files'] ) && is_array( $manifest['files'] ) ) )
+		{
+			MyAgilePrivacy::update_option( MAP_MANIFEST_ASSOC, null );
+			return;
+		}
+
+		if( isset( $rconfig['manifest_added_files'] ) &&
+			is_array( $rconfig['manifest_added_files'] ) &&
+			count( $rconfig['manifest_added_files'] ) > 0 )
+		{
+			foreach( $rconfig['manifest_added_files'] as $manifest_added_file_key => $manifest_added_file_value )
+			{
+				$manifest['files'][ $manifest_added_file_key ] = $manifest_added_file_value;
+			}
+		}
+
+		$manifest_assoc = array();
+
+		$manifest_assoc['manifest_version_file'] = $manifest['manifest_version_file'];
+		$manifest_assoc['files'] = array();
+
+		foreach( $manifest['files'] as $remote_file => $remote_details )
+		{
+			if( !is_array( $remote_details ) || !isset( $remote_details['version'] ) || !is_string( $remote_details['version'] ) )
+			{
+				continue;
+			}
+
+			$version = $remote_details['version'];
+			$iab = isset( $remote_details['iab'] ) ? $remote_details['iab'] : null;
+			$remote_url = $cdn_basepath . $remote_file;
+			$local_file = basename( $remote_file );
+
+			$this_item = array(
+				'filename'			=>	$local_file,
+				'version'			=> 	$version,
+				'iab'				=> 	$iab,
+				'remote_details'	=>	$remote_details,
+			);
+
+			if( !self::map_cache_iab_on( $rconfig, $the_settings ) && strpos( $remote_url, "MyAgilePrivacyIabTCF" ) !== false )
+			{
+				continue;
+			}
+
+			$manifest_assoc['files'][ $local_file ] = $this_item;
+			MyAgilePrivacy::download_remote_file( $remote_url, $local_file, $version, null );
+		}
+
+		MyAgilePrivacy::update_option( MAP_MANIFEST_ASSOC, $manifest_assoc );
+	}
+
+	// True when a save changes the location of the site.
+	private static function map_base_location_changed( $before, $after )
+	{
+		$values = array();
+
+		foreach( array( $before, $after ) as $s )
+		{
+			$values[] = ( is_array( $s ) && isset( $s['site_and_policy_settings']['base_location'] ) && is_scalar( $s['site_and_policy_settings']['base_location'] ) )
+				? (string) $s['site_and_policy_settings']['base_location'] : '';
+		}
+
+		return ( $values[0] !== $values[1] );
+	}
+
+	/**
+	 * Messages for a refused banner image, by reason.
+	 *
+	 * @return array
+	 */
+	public static function map_banner_image_messages()
+	{
+		$limits = MAP_Banner_Image::limits();
+
+		return array(
+			'invalid'         => __( 'The selected image is no longer available. Choose another image from the Media Library.', 'MAP_txt' ),
+			'forbidden_image' => __( 'Your account cannot use files from the Media Library. Ask a site administrator to choose the image.', 'MAP_txt' ),
+			'format'          => __( 'The banner image must be a JPEG, PNG or WebP file.', 'MAP_txt' ),
+			'ratio'           => __( 'The banner image must be square or up to four times as wide as it is tall.', 'MAP_txt' ),
+			/* translators: %1$d is the minimum width in pixels, %2$d the recommended width. */
+			'small'           => sprintf( __( 'The banner image must be at least %1$d pixels wide. We recommend %2$d pixels.', 'MAP_txt' ), $limits['min_width'], $limits['recommended_width'] ),
+			/* translators: %d is the maximum file size in kilobytes. */
+			'weight'          => sprintf( __( 'The banner image must not exceed %d KB.', 'MAP_txt' ), $limits['max_kb'] ),
+			'license'         => __( 'The banner image is available with a paid license.', 'MAP_txt' ),
+		);
+	}
+
+	/**
+	 * Keeps a newly chosen banner image only when it can be accepted.
+	 *
+	 * @param array $the_settings
+	 * @param array $the_settings_save
+	 * @param array $owned
+	 * @return string|null
+	 */
+	private static function map_banner_image_settle( &$the_settings, $the_settings_save, &$owned )
+	{
+		if( !in_array( 'banner_image_id', $owned, true ) ) return null;
+
+		$before = ( isset( $the_settings_save['banner_image_id'] ) && is_scalar( $the_settings_save['banner_image_id'] ) ) ? MyAgilePrivacy::intvalPhp8( $the_settings_save['banner_image_id'] ) : 0;
+		$after  = ( isset( $the_settings['banner_image_id'] ) && is_scalar( $the_settings['banner_image_id'] ) ) ? MyAgilePrivacy::intvalPhp8( $the_settings['banner_image_id'] ) : 0;
+
+		if( $after === 0 || $after === $before ) return null;
+
+		$paid = ( isset( $the_settings_save['pa'] ) && is_scalar( $the_settings_save['pa'] ) && MyAgilePrivacy::intvalPhp8( $the_settings_save['pa'] ) === 1 );
+
+		if( !$paid )
+		{
+			$code = 'license';
+		}
+		elseif( !isset( $the_settings['cookie_banner_size'] ) || $the_settings['cookie_banner_size'] !== 'sizeWideBranded' )
+		{
+			$code = '';
+		}
+		else
+		{
+			$check = MAP_Banner_Image::validate( $after );
+			$code  = ( $check === true ) ? null : $check['code'];
+		}
+
+		if( $code === null ) return null;
+
+		$the_settings['banner_image_id'] = $before;
+		$owned = array_values( array_diff( $owned, array( 'banner_image_id' ) ) );
+
+		return $code;
+	}
+
+	/**
+	 * Banner image block of the settings answer.
+	 *
+	 * @param string|null $code
+	 * @param array       $the_settings
+	 * @return array
+	 */
+	private static function map_banner_image_answer( $code, $the_settings )
+	{
+		$saved = ( isset( $the_settings['banner_image_id'] ) && is_scalar( $the_settings['banner_image_id'] ) ) ? MyAgilePrivacy::intvalPhp8( $the_settings['banner_image_id'] ) : 0;
+		$url   = ( $saved > 0 && MAP_Banner_Image::renderable( $saved ) ) ? wp_get_attachment_image_url( $saved, 'medium' ) : '';
+
+		$answer = array(
+			'saved'   => $saved,
+			'url'     => is_string( $url ) ? $url : '',
+			'error'   => null,
+			'reason'  => '',
+			'message' => '',
+		);
+
+		if( is_string( $code ) && $code !== '' )
+		{
+			$messages = self::map_banner_image_messages();
+
+			$answer['error']   = $code;
+			$answer['reason']  = isset( $messages[ $code ] ) ? $messages[ $code ] : '';
+			$answer['message'] = esc_html__( 'Settings saved. The banner image did not change.', 'MAP_txt' ).' '.esc_html( $answer['reason'] );
+		}
+
+		return $answer;
+	}
+
+	/**
+	 * Media picker and banner image settings on the screens that use them.
+	 *
+	 * @param string $plugin_name
+	 * @param string $version
+	 */
+	private static function map_banner_image_assets( $plugin_name, $version )
+	{
+		$screen = get_current_screen();
+		$base   = ( is_object( $screen ) && isset( $screen->base ) ) ? $screen->base : '';
+
+		$settings_screen = ( $base === 'my-agile-privacy-c_page_my-agile-privacy-c_settings' );
+
+		if( !$settings_screen && $base !== 'my-agile-privacy-c_page_my-agile-privacy-c_ab_test' ) return;
+
+		if( current_user_can( 'upload_files' ) ) wp_enqueue_media();
+
+		if( !$settings_screen ) return;
+
+		wp_localize_script( $plugin_name, 'map_banner_image',
+			array(
+				'limits'      => MAP_Banner_Image::limits(),
+				'messages'    => self::map_banner_image_messages(),
+				'frame_title' => __( 'Choose the banner image', 'MAP_txt' ),
+				'frame_button'=> __( 'Use this image', 'MAP_txt' ),
+		) );
 	}
 }
